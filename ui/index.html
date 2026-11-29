@@ -904,6 +904,7 @@
         <button type="button" class="subtab active" data-systab="mod">Mod &amp; Prompts</button>
         <button type="button" class="subtab" data-systab="hotkeys">Hotkeys &amp; Map Labels</button>
         <button type="button" class="subtab" data-systab="advanced">Buffs, Enemy HUD &amp; Map</button>
+        <button type="button" class="subtab" data-systab="themes">Color Themes</button>
       </div>
       <span class="muted" style="font-size:11.5px;">PiP HUD toggles live in the <b>PiP Viewer</b> tab</span>
     </div>
@@ -945,7 +946,7 @@
             <span class="sys-action-tag">Revert to Bundled Data</span>
           </div>
           <div class="sys-row" id="sysUpdateRow" data-sys-act="update" title="Check GitHub Releases and automatically update to the latest version">
-            <span class="sys-lbl">App Update <span id="sysAppVerLbl" class="sys-ver-pill">v2.1.5</span></span>
+            <span class="sys-lbl">App Update <span id="sysAppVerLbl" class="sys-ver-pill">v2.2.0</span></span>
             <span class="sys-action-tag" id="sysUpdateActionTag">Check for Updates</span>
           </div>
           <div class="sys-row" id="sysOpenSettingsModalBtn" data-sys-act="hotkeys">
@@ -965,7 +966,7 @@
       <aside class="sys-right">
         <div class="er-sec"><img id="sysInfoIc" alt="" /><span>Extraction &amp; Input Diagnostics</span></div>
         <div class="sys-diag-list">
-          <div class="eq-kv"><span>App Version</span><span id="sysDiagAppVer" class="er-num">v2.1.5</span></div>
+          <div class="eq-kv"><span>App Version</span><span id="sysDiagAppVer" class="er-num">v2.2.0</span></div>
           <div class="eq-kv"><span>Live RAM Reader</span><span id="sysDiagRamMark" class="err-mark">&#10005;</span></div>
           <div class="eq-kv"><span>Running Game Process</span><span id="sysDiagProc" class="er-num muted">Not Running</span></div>
           <div class="eq-kv"><span>Weapons Loaded</span><span id="sysDiagWeapons" class="er-num">6,478</span></div>
@@ -1029,8 +1030,15 @@
             <div>
               <div class="er-sec-hdr">Player Buff Timers</div>
               <div class="er-opt-row on" data-tog="buffExpFlash">
-                <span class="er-opt-lbl">Expiring Flash Alert (&le; 10s)<sup class="er-q" data-title="Expiring Flash Alert" data-tip="Gently pulses a soft crimson border when a buff has 10 seconds or less before wearing off.">?</sup></span>
+                <span class="er-opt-lbl"><span id="buffExpFlashLbl">Expiring Flash Alert (&le; 10s)</span><sup class="er-q" data-title="Expiring Flash Alert" data-tip="Gently pulses a soft crimson border when a buff reaches or drops below your Expiry Flash Threshold.">?</sup></span>
                 <span class="er-opt-state">&#9670; ON</span>
+              </div>
+              <div class="er-opt-row er-opt-static">
+                <span class="er-opt-lbl">Expiry Flash Threshold<sup class="er-q" data-title="Expiry Flash Threshold" data-tip="Seconds remaining before a finite buff begins flashing its crimson border (1–60s, Default: 10s).">?</sup></span>
+                <span class="er-slider-ctrl">
+                  <input id="setBuffExpSecRng" type="range" min="1" max="60" step="1" value="10" class="er-slider" />
+                  <span class="er-num-wrap"><input id="setBuffExpSecNum" type="number" min="1" max="60" step="1" value="10" class="er-num" /><span class="er-pct">s</span></span>
+                </span>
               </div>
               <div class="er-opt-row on" data-tog="buffHideLooping">
                 <span class="er-opt-lbl">Hide Looping Effects (&gt;3&times; / 10s)<sup class="er-q" data-title="Auto-Hide Rapidly Looping Effects" data-tip="Automatically hides transient effects that repeatedly loop or reset more than 3 times in a row within 10 seconds (e.g. 1s passive ticks). Toggle off to show them again.">?</sup></span>
@@ -1053,6 +1061,19 @@
                   <input id="setBuffTextRng" type="range" min="0" max="100" step="1" value="75" class="er-slider" />
                   <span class="er-num-wrap"><input id="setBuffTextNum" type="number" min="0" max="100" step="1" value="75" class="er-num" /><span class="er-pct">%</span></span>
                 </span>
+              </div>
+              <div id="manualBuffHidePanel" class="buff-mgr-box">
+                <div class="buff-mgr-hdr">
+                  <span class="buff-mgr-title">Manually Hidden Buffs<sup class="er-q" data-title="Manually Hidden Buffs" data-tip="Right-click any live buff icon in the PiP overlay to hide it permanently, or manage hidden buffs by SpEffect ID here.">?</sup></span>
+                  <button id="sysClearManualBuffsBtn" type="button" class="mini-link-btn">Clear Hidden (0)</button>
+                </div>
+                <div class="buff-mgr-add-row">
+                  <input id="sysManualBuffIdInput" type="number" min="1" step="1" placeholder="SpEffect ID..." class="er-num buff-mgr-id-inp" />
+                  <button id="sysManualBuffAddBtn" type="button" class="mini-link-btn">Hide ID</button>
+                </div>
+                <div id="sysManualHiddenBuffsList" class="buff-mgr-chips"></div>
+                <div class="buff-mgr-sub">Active / Recently Seen Buffs</div>
+                <div id="sysSeenBuffsList" class="buff-mgr-chips"></div>
               </div>
             </div>
 
@@ -1123,6 +1144,22 @@
           <span id="setTogResetNote" class="er-reset-note">Restored default settings.</span>
           <button id="setTogResetBtn" type="button" class="er-reset-btn">Reset to Default</button>
         </div>
+      </div>
+    </div>
+
+    <div id="sysPaneThemes" class="sys-pane hidden">
+      <div class="theme-pane-shell">
+        <div class="theme-pane-hdr">
+          <div>
+            <div class="er-sec"><img id="sysThemeIc" alt="" /><span>Color Themes &mdash; Affinity Palettes</span></div>
+            <div class="theme-pane-sub">Recolors Elden Ring chrome frames, borders, dividers, and subtle background tints from each affinity icon while preserving weapon, item, buff, map, and boss HP bar colors.</div>
+          </div>
+          <div class="theme-pane-acts">
+            <span class="muted" style="font-size:11.5px;">Active: <b id="sysActiveThemeLbl" style="color:var(--text-amber);">Default (Elden Ring Gold)</b></span>
+            <button id="sysThemeResetBtn" type="button" class="er-reset-btn">Reset to Default</button>
+          </div>
+        </div>
+        <div id="themePickerGrid" class="theme-picker-grid"></div>
       </div>
     </div>
   </section>

@@ -1,6 +1,12 @@
-# Elden Ring Weapon Calculator & Map — v2.1.5 (ERR v2.3.10.1)
+# Elden Ring Weapon Calculator & Map — v2.2.0 (ERR v2.3.10.1)
 
 A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, interactive live World Map, and an always-on-top in-game HUD overlay.
+
+## What's New in v2.2.0: Affinity Color Themes, 17 Global Hotkeys & Buff QoL
+- **25 Affinity Color Themes (`System → Color Themes`)**: Choose **Default Gold** or any of the **24 infusable ERR affinities**, dynamically recoloring the authentic Elden Ring UI chrome frames, borders, dividers, cursors, checkboxes, medallions, and subtle background tints from each affinity icon while keeping weapon, item, buff, map, and boss HP bar colors intact.
+- **Expanded Global Hotkeys (17 Actions, All Blank by Default)**: Added 10 new global hotkeys (`Toggle Stacked HUD PiP`, `Cycle PiP Mode`, `Minimap Zoom In/Out`, `Toggle PiP Enemy Bar`, `Cycle Boss HUD Layout`, `Toggle PiP Buff Timers`, `Toggle 2H Mode`, `Cycle PiP Opacity`, and `Cycle PiP Corner`); all hotkeys now start unassigned (`""`) on fresh installs and upgrade reset.
+- **Manual Buff Hide (`System → Buffs, Enemy HUD & Map` & PiP Right-Click)**: Right-click any live buff icon in the PiP overlay to hide it permanently, or manage manually hidden buffs and Active / Recently Seen effects by SpEffect ID in Settings.
+- **Configurable Buff Expiry Flash Threshold (`1–60s`)**: Customize when finite buff borders pulse crimson before expiring (default `10s`, no audio chime).
 
 ## What's New in v2.1.5: Fix 1-Click Auto-Updater Swap & Relaunch
 - Fixed a Windows process-spawning bug in the 1-click updater (`DETACHED_PROCESS | CREATE_NO_WINDOW` without `DEVNULL` stdio handles caused `cmd.exe` to exit silently before moving the new EXE and restarting), flattened batch retry flow for paths with spaces/parentheses, and added an end-to-end updater subprocess test. *(Once you replace an older build with `v2.1.5`, future updates will swap and relaunch automatically.)*

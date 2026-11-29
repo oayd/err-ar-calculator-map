@@ -603,6 +603,9 @@
     buffHideLooping: true,
     suppressedLoopBuffIds: new Set(),
     _buffLoopTrack: new Map(),
+    buffExpThresholdSec: 10,
+    manualHiddenBuffs: {},
+    _seenBuffs: new Map(),
     pipMode: "off",
     pipCorner: "bottom-right",
     pipBossPlacement: "inside",
@@ -618,6 +621,10 @@
     buffExpFlash: true,
     buffSweepOpacity: 30,
     buffTextOpacity: 75,
+    colorTheme: "default",
+    erMenuAssetsRaw: null,
+    themedAssetCache: {},
+    _themeApplySeq: 0,
     enemyShowStatuses: true,
     enemyShowStance: true,
     pipBossResMode: "compact",
@@ -649,7 +656,7 @@
     domColsSpec: [],
     erUiIcons: null,
     modSource: null,
-    appVersion: "2.1.5",
+    appVersion: "2.2.0",
     updateState: null,
     _updateToastShownVer: "",
     promptMode: "auto",
@@ -737,13 +744,23 @@
   }
 
   const KEYBIND_ACTIONS = [
-    { key: "togglePipMap", label: "Toggle PiP Minimap / Expand" },
-    { key: "togglePipStats", label: "Toggle PiP Stats HUD / Expand" },
-    { key: "togglePipClickThrough", label: "Toggle PiP Ghost Mode (Click-Through)" },
-    { key: "toggleFollow", label: "Toggle Live Follow (30 Hz)" },
+    { key: "togglePipMap", label: "Toggle PiP Minimap" },
+    { key: "togglePipHud", label: "Toggle Stacked HUD PiP" },
+    { key: "togglePipStats", label: "Toggle PiP Stats HUD" },
+    { key: "cyclePipMode", label: "Cycle PiP Mode (Off / Map / HUD / Stats)" },
+    { key: "toggleOverlayHide", label: "Hide / Show Active Overlay" },
+    { key: "togglePipClickThrough", label: "Toggle Ghost Mode (Click-Through)" },
+    { key: "toggleFollow", label: "Toggle Follow Player (30 Hz)" },
     { key: "focusPipSearch", label: "Focus Map Search" },
-    { key: "toggleOverlayHide", label: "Hide / Show Overlay" },
-    { key: "toggleBossResMode", label: "Cycle Boss Resistances Strip" },
+    { key: "mapZoomIn", label: "Minimap Zoom In" },
+    { key: "mapZoomOut", label: "Minimap Zoom Out" },
+    { key: "togglePipBossHud", label: "Toggle PiP Enemy / Boss Bar" },
+    { key: "cycleBossDesign", label: "Cycle Boss HUD Layout (1 / 2 / 3)" },
+    { key: "toggleBossResMode", label: "Cycle Boss Resistance Strip" },
+    { key: "togglePipBuffHud", label: "Toggle PiP Buff Timers Bar" },
+    { key: "toggleTwoHand", label: "Toggle Two-Handed (2H) Mode" },
+    { key: "cyclePipOpacity", label: "Cycle PiP Opacity Preset" },
+    { key: "cyclePipCorner", label: "Cycle PiP Screen Corner" },
   ];
 
   const mapState = {
@@ -1302,7 +1319,7 @@
     update2hHint();
   }
 
-  function showErToast(title, detail = "", kind = "info") {
+  function showErToast(title, detail = "", kind = "info", allowInPip = false) {
     const host = $("erToastHost");
     if (!host || state._selfTest) return;
     while (host.children.length >= 3) {
@@ -1310,12 +1327,21 @@
     }
     const el = document.createElement("div");
     el.className = `er-toast ${kind}`;
+    if (allowInPip) {
+      el.dataset.pipToast = "1";
+      host.classList.add("has-pip-toast");
+    }
     el.innerHTML = `<div class="er-toast-title">${escHtml(title)}</div>${detail ? `<div class="er-toast-body">${escHtml(detail)}</div>` : ""}`;
     host.appendChild(el);
     requestAnimationFrame(() => el.classList.add("show"));
     setTimeout(() => {
       el.classList.remove("show");
-      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+      setTimeout(() => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+        if (!host.querySelector("[data-pip-toast='1']")) {
+          host.classList.remove("has-pip-toast");
+        }
+      }, 220);
     }, 3200);
   }
 
@@ -2634,9 +2660,12 @@
       pipBuffHud: state.pipBuffHud,
       pipMapBuffHud: state.pipMapBuffHud,
       buffExpFlash: state.buffExpFlash,
+      buffExpThresholdSec: state.buffExpThresholdSec,
       buffHideLooping: state.buffHideLooping,
+      manualHiddenBuffs: state.manualHiddenBuffs,
       buffSweepOpacity: state.buffSweepOpacity,
       buffTextOpacity: state.buffTextOpacity,
+      colorTheme: state.colorTheme,
       enemyShowStatuses: state.enemyShowStatuses,
       enemyShowStance: state.enemyShowStance,
       keybinds: state.keybinds,
@@ -2890,8 +2919,10 @@
         if (r && r.ok && r.erUiIcons) {
           state.erUiIcons = r.erUiIcons;
           if (r.erMenuAssets) {
+            state.erMenuAssetsRaw = r.erMenuAssets;
+            state.themedAssetCache = {};
             window.__ER_MENU_ASSETS = r.erMenuAssets;
-            hydrateErMenuAssets();
+            await applyColorTheme(state.colorTheme || "default", false);
             buildAffinitySidebar();
             buildWeaponTypeTree();
           }
@@ -2919,7 +2950,7 @@
       });
     }
     const switchSysSubTab = (tab) => {
-      const next = ["hotkeys", "advanced"].includes(tab) ? tab : "mod";
+      const next = ["hotkeys", "advanced", "themes"].includes(tab) ? tab : "mod";
       state.sysSubTab = next;
       document.querySelectorAll("#sysSubTabs .subtab").forEach((b) => {
         b.classList.toggle("active", b.dataset.systab === next);
@@ -2927,11 +2958,16 @@
       if ($("sysPaneMod")) $("sysPaneMod").classList.toggle("hidden", next !== "mod");
       if ($("sysPaneHotkeys")) $("sysPaneHotkeys").classList.toggle("hidden", next !== "hotkeys");
       if ($("sysPaneAdvanced")) $("sysPaneAdvanced").classList.toggle("hidden", next !== "advanced");
+      if ($("sysPaneThemes")) $("sysPaneThemes").classList.toggle("hidden", next !== "themes");
       if (next === "hotkeys" || next === "advanced") {
         if (window.__renderKeybindsUi) window.__renderKeybindsUi();
         if (window.__syncTogUi) window.__syncTogUi();
+        if (next === "advanced" && typeof renderManualBuffHideUi === "function") renderManualBuffHideUi();
       } else {
         state.recordingKeybindAction = null;
+      }
+      if (next === "themes" && typeof renderThemePickerGrid === "function") {
+        renderThemePickerGrid();
       }
     };
     window.__switchSysSubTab = switchSysSubTab;
@@ -2944,7 +2980,7 @@
     const applyAppUpdateState = (st) => {
       if (!st || typeof st !== "object") return;
       state.updateState = st;
-      const curVer = String(st.currentVersion || state.appVersion || "2.1.5");
+      const curVer = String(st.currentVersion || state.appVersion || "2.2.0");
       state.appVersion = curVer;
       if ($("sysAppVerLbl")) $("sysAppVerLbl").textContent = `v${curVer}`;
       if ($("sysDiagAppVer")) $("sysDiagAppVer").textContent = `v${curVer}`;
@@ -3552,6 +3588,13 @@
       if ($("setBuffTextNum") && document.activeElement !== $("setBuffTextNum")) {
         $("setBuffTextNum").value = String(state.buffTextOpacity);
       }
+      if ($("setBuffExpSecRng")) $("setBuffExpSecRng").value = String(state.buffExpThresholdSec);
+      if ($("setBuffExpSecNum") && document.activeElement !== $("setBuffExpSecNum")) {
+        $("setBuffExpSecNum").value = String(state.buffExpThresholdSec);
+      }
+      if ($("buffExpFlashLbl")) {
+        $("buffExpFlashLbl").textContent = `Expiring Flash Alert (\u2264 ${state.buffExpThresholdSec}s)`;
+      }
       if ($("setPipLabelRadRng")) $("setPipLabelRadRng").value = String(mapState.pipNearbyLabelRadius);
       if ($("setPipLabelRadNum") && document.activeElement !== $("setPipLabelRadNum")) {
         $("setPipLabelRadNum").value = String(mapState.pipNearbyLabelRadius);
@@ -3737,6 +3780,43 @@
         applyBuffTextOpacity(raw === "" ? 75 : raw, true, false);
       });
     }
+    if ($("setBuffExpSecRng")) {
+      $("setBuffExpSecRng").addEventListener("input", (e) => applyBuffExpThreshold(e.target.value, true, false));
+    }
+    if ($("setBuffExpSecNum")) {
+      $("setBuffExpSecNum").addEventListener("input", (e) => applyBuffExpThreshold(e.target.value, true, true));
+      $("setBuffExpSecNum").addEventListener("blur", () => {
+        const raw = $("setBuffExpSecNum").value;
+        applyBuffExpThreshold(raw === "" ? 10 : raw, true, false);
+      });
+    }
+    if ($("sysClearManualBuffsBtn")) {
+      $("sysClearManualBuffsBtn").addEventListener("click", () => clearManualHiddenBuffs());
+    }
+    if ($("sysManualBuffAddBtn")) {
+      $("sysManualBuffAddBtn").addEventListener("click", () => {
+        const inp = $("sysManualBuffIdInput");
+        if (!inp) return;
+        const id = Math.round(Number(inp.value));
+        if (Number.isFinite(id) && id > 0) {
+          hideManualBuff(id, "", -1, false);
+          inp.value = "";
+        }
+      });
+    }
+    if ($("sysManualBuffIdInput")) {
+      $("sysManualBuffIdInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if ($("sysManualBuffAddBtn")) $("sysManualBuffAddBtn").click();
+        }
+      });
+    }
+    if ($("sysThemeResetBtn")) {
+      $("sysThemeResetBtn").addEventListener("click", () => {
+        applyColorTheme("default", true);
+      });
+    }
     if ($("setPipLabelRadRng")) {
       $("setPipLabelRadRng").addEventListener("input", (e) => applyPipLabelRadius(e.target.value, true, false));
     }
@@ -3768,6 +3848,7 @@
         setPipBuffHud(true, false);
         setPipMapBuffHud(true, false);
         state.buffExpFlash = true;
+        applyBuffExpThreshold(10, false, false);
         applyBuffSweepOpacity(30, false, false);
         applyBuffTextOpacity(75, false, false);
         setPipBossHud(true, false);
@@ -4459,8 +4540,14 @@
   async function handleGlobalHotkey(action) {
     if (action === "togglePipMap") {
       await setPipMode(state.pipMode === "map" ? "off" : "map");
+    } else if (action === "togglePipHud") {
+      await setPipMode(state.pipMode === "hud" ? "off" : "hud");
     } else if (action === "togglePipStats") {
       await setPipMode(state.pipMode === "stats" ? "off" : "stats");
+    } else if (action === "cyclePipMode") {
+      const order = ["off", "map", "hud", "stats"];
+      const next = order[(order.indexOf(state.pipMode) + 1) % order.length];
+      await setPipMode(next);
     } else if (action === "togglePipClickThrough") {
       if (state.pipMode === "off") return;
       state.pipClickThrough = !state.pipClickThrough;
@@ -4493,6 +4580,55 @@
       const order = ["compact", "full", "off"];
       const next = order[(order.indexOf(state.pipBossResMode) + 1) % order.length];
       setPipBossResMode(next, true);
+    } else if (action === "togglePipBossHud") {
+      if (state.pipMode === "stats") {
+        setPipBossHud(!state.pipBossHud, true);
+      } else if (isMapPipMode()) {
+        setPipMapBossHud(!state.pipMapBossHud, true);
+      } else {
+        const nv = !state.pipMapBossHud;
+        setPipBossHud(nv, false);
+        setPipMapBossHud(nv, true);
+      }
+    } else if (action === "cycleBossDesign") {
+      stepPipBossDesign(1, true);
+    } else if (action === "togglePipBuffHud") {
+      if (state.pipMode === "stats") {
+        setPipBuffHud(!state.pipBuffHud, true);
+      } else if (isMapPipMode()) {
+        setPipMapBuffHud(!state.pipMapBuffHud, true);
+      } else {
+        const nv = !state.pipMapBuffHud;
+        setPipBuffHud(nv, false);
+        setPipMapBuffHud(nv, true);
+      }
+    } else if (action === "toggleTwoHand") {
+      state.twoHand = !state.twoHand;
+      if ($("twoHandCb")) $("twoHandCb").checked = state.twoHand;
+      update2hHint();
+      persistSettings();
+      recalculateAndRender();
+    } else if (action === "cyclePipOpacity") {
+      const curPct = Math.round((state.pipOpacity || 1.0) * 100);
+      const presets = [100, 85, 70, 50];
+      let nextPct = 100;
+      for (const p of presets) {
+        if (p < curPct - 1) {
+          nextPct = p;
+          break;
+        }
+      }
+      applyPipOpacity(nextPct, true);
+    } else if (action === "cyclePipCorner") {
+      const order = ["top-right", "bottom-right", "bottom-left", "top-left"];
+      const next = order[(order.indexOf(state.pipCorner) + 1) % order.length];
+      setPipCorner(next, true);
+    } else if (action === "mapZoomIn") {
+      mapState.zoom = Math.min(24, mapState.zoom * 1.45);
+      renderMapCanvas();
+    } else if (action === "mapZoomOut") {
+      mapState.zoom = Math.max(0.7, mapState.zoom / 1.45);
+      renderMapCanvas();
     }
   }
 
@@ -6152,6 +6288,22 @@
     return pct;
   }
 
+  function applyBuffExpThreshold(val, persist = true, fromNum = false) {
+    if (fromNum && String(val).trim() === "") return state.buffExpThresholdSec;
+    const n = Math.round(Number(val));
+    const sec = Number.isFinite(n) ? Math.max(1, Math.min(60, n)) : 10;
+    state.buffExpThresholdSec = sec;
+    if ($("setBuffExpSecRng")) $("setBuffExpSecRng").value = String(sec);
+    if ($("setBuffExpSecNum") && (!fromNum || Number(val) !== sec)) $("setBuffExpSecNum").value = String(sec);
+    if ($("buffExpFlashLbl")) {
+      $("buffExpFlashLbl").textContent = `Expiring Flash Alert (\u2264 ${sec}s)`;
+    }
+    renderPipBuffBoxes();
+    if (state.activeView === "pip") renderPipViewerWorkspace();
+    if (persist) persistSettings();
+    return sec;
+  }
+
   function applyPipLabelRadius(val, persist = true, fromNum = false) {
     if (fromNum && String(val).trim() === "") return mapState.pipNearbyLabelRadius;
     const n = Math.round(Number(val));
@@ -6194,6 +6346,16 @@
       const rem = Number(b.rem || 0);
       const dur = Number(b.dur || 0);
       activeIds.add(id);
+      const prevSeen = state._seenBuffs.get(id);
+      const meta = resolveBuffMeta(b);
+      if (!prevSeen || prevSeen.iconId !== b.iconId || (meta && meta.title && prevSeen.name !== meta.title)) {
+        state._seenBuffs.set(id, {
+          id,
+          iconId: Number(b.iconId || -1),
+          name: (meta && meta.title) || `Effect #${id}`,
+          src: (meta && meta.src) || "",
+        });
+      }
       let rec = state._buffLoopTrack.get(id);
       if (!rec) {
         rec = { active: false, lastRem: rem, lastDur: dur, hits: [], lastSeen: nowMs };
@@ -6226,8 +6388,110 @@
 
   function getVisiblePlayerBuffs() {
     const raw = Array.isArray(state.ramBuffs) ? state.ramBuffs : [];
-    if (!state.buffHideLooping || !state.suppressedLoopBuffIds.size) return raw;
-    return raw.filter((b) => !state.suppressedLoopBuffIds.has(Number(b.id)));
+    const man = state.manualHiddenBuffs || {};
+    return raw.filter((b) => {
+      if (!b || b.id == null) return false;
+      const id = Number(b.id);
+      if (man[String(id)]) return false;
+      if (state.buffHideLooping && state.suppressedLoopBuffIds.has(id)) return false;
+      return true;
+    });
+  }
+
+  function hideManualBuff(id, name = "", iconId = -1, showToast = false) {
+    const numId = Math.round(Number(id));
+    if (!Number.isFinite(numId) || numId <= 0) return false;
+    const key = String(numId);
+    const seen = state._seenBuffs.get(numId);
+    const resolvedIconId = Number.isFinite(Number(iconId)) && Number(iconId) >= 0
+      ? Number(iconId)
+      : (seen ? Number(seen.iconId || -1) : -1);
+    const meta = resolveBuffMeta({ id: numId, iconId: resolvedIconId });
+    const title = String(name || (seen && seen.name) || (meta && meta.title) || `Effect #${numId}`);
+    if (!state.manualHiddenBuffs || typeof state.manualHiddenBuffs !== "object") {
+      state.manualHiddenBuffs = {};
+    }
+    state.manualHiddenBuffs[key] = { id: numId, name: title, iconId: resolvedIconId };
+    renderManualBuffHideUi();
+    renderPipBuffBoxes();
+    if (state.activeView === "pip") renderPipViewerWorkspace();
+    persistSettings();
+    if (showToast) {
+      showErToast(`Hidden: ${title}`, "Restore in System \u2192 Buffs", "info", true);
+    }
+    return true;
+  }
+
+  function unhideManualBuff(id) {
+    const key = String(Math.round(Number(id)));
+    if (!state.manualHiddenBuffs || !state.manualHiddenBuffs[key]) return false;
+    delete state.manualHiddenBuffs[key];
+    renderManualBuffHideUi();
+    renderPipBuffBoxes();
+    if (state.activeView === "pip") renderPipViewerWorkspace();
+    persistSettings();
+    return true;
+  }
+
+  function clearManualHiddenBuffs() {
+    state.manualHiddenBuffs = {};
+    renderManualBuffHideUi();
+    renderPipBuffBoxes();
+    if (state.activeView === "pip") renderPipViewerWorkspace();
+    persistSettings();
+  }
+
+  function renderManualBuffHideUi() {
+    const hiddenMap = state.manualHiddenBuffs || {};
+    const hiddenEntries = Object.values(hiddenMap).sort((a, b) => Number(a.id) - Number(b.id));
+    const clrBtn = $("sysClearManualBuffsBtn");
+    if (clrBtn) clrBtn.textContent = `Clear Hidden (${hiddenEntries.length})`;
+
+    const hHost = $("sysManualHiddenBuffsList");
+    if (hHost) {
+      if (!hiddenEntries.length) {
+        hHost.innerHTML = `<span class="buff-mgr-empty">None hidden. Right-click any live buff icon in PiP or enter an ID above.</span>`;
+      } else {
+        hHost.innerHTML = hiddenEntries.map((ent) => {
+          const meta = resolveBuffMeta({ id: ent.id, iconId: ent.iconId != null ? ent.iconId : -1 });
+          const nm = ent.name || (meta && meta.title) || `Effect #${ent.id}`;
+          return `<span class="buff-mgr-chip">
+            ${meta && meta.src ? `<img src="${meta.src}" alt="" />` : ""}
+            <span>${escHtml(nm)}</span>
+            <span class="buff-mgr-chip-id">#${ent.id}</span>
+            <button type="button" class="buff-mgr-chip-btn" data-unhide-buff="${ent.id}" title="Restore buff">&times;</button>
+          </span>`;
+        }).join("");
+        hHost.querySelectorAll("[data-unhide-buff]").forEach((btn) => {
+          btn.addEventListener("click", () => unhideManualBuff(btn.dataset.unhideBuff));
+        });
+      }
+    }
+
+    const sHost = $("sysSeenBuffsList");
+    if (sHost) {
+      const seenList = Array.from(state._seenBuffs.values())
+        .filter((b) => !hiddenMap[String(b.id)])
+        .slice(0, 18);
+      if (!seenList.length) {
+        sHost.innerHTML = `<span class="buff-mgr-empty">No live buffs seen yet this session.</span>`;
+      } else {
+        sHost.innerHTML = seenList.map((b) => {
+          return `<span class="buff-mgr-chip">
+            ${b.src ? `<img src="${b.src}" alt="" />` : ""}
+            <span>${escHtml(b.name)}</span>
+            <span class="buff-mgr-chip-id">#${b.id}</span>
+            <button type="button" class="buff-mgr-chip-btn" data-hide-buff="${b.id}" title="Hide this buff">Hide</button>
+          </span>`;
+        }).join("");
+        sHost.querySelectorAll("[data-hide-buff]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const ent = state._seenBuffs.get(Number(btn.dataset.hideBuff));
+            if (ent) hideManualBuff(ent.id, ent.name, ent.iconId, false);
+          });
+        });
+      }
+    }
   }
 
   function updateHiddenLoopBuffsUi() {
@@ -6302,7 +6566,7 @@
     const rem = getInterpolatedBuffRem(b);
     const elapsedFrac = 1 - Math.max(0, Math.min(1, rem / dur));
     tile.style.setProperty("--deg", `${(elapsedFrac * 360).toFixed(1)}deg`);
-    tile.classList.toggle("expiring", Boolean(state.buffExpFlash && !debuff && rem <= 10));
+    tile.classList.toggle("expiring", Boolean(state.buffExpFlash && !debuff && rem <= (state.buffExpThresholdSec || 10)));
     const cnt = tile.querySelector(".buff-count");
     if (cnt) cnt.textContent = formatBuffSec(rem);
   }
@@ -6338,6 +6602,18 @@
           if (vis[i]) showErBuffTip(tile, vis[i]);
         });
         tile.addEventListener("mouseleave", hideErHoverTip);
+        tile.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const i = Number(tile.dataset.bidx);
+          const vis = getVisiblePlayerBuffs();
+          const b = vis[i];
+          if (b && b.id != null) {
+            const meta = resolveBuffMeta(b);
+            hideErHoverTip();
+            hideManualBuff(b.id, meta && meta.title ? meta.title : "", b.iconId, true);
+          }
+        });
       });
     }
     el.querySelectorAll(".buff-tile").forEach((tile) => {
@@ -7097,6 +7373,326 @@
     requestAnimationFrame(tick);
   }
 
+  const AFFINITY_THEMES = [
+    { id: "default", label: "Default Gold", hex: "#BFA97A", isDefault: true, tag: "Classic Elden Ring" },
+    { id: "Standard", label: "Standard", hex: "#9E9C96", tag: "Iron Steel" },
+    { id: "Heavy", label: "Heavy", hex: "#84817A", tag: "Tempered Iron" },
+    { id: "Keen", label: "Keen", hex: "#D2D1CC", tag: "Honed Silver" },
+    { id: "Quality", label: "Quality", hex: "#A9A59D", tag: "Polished Alloy" },
+    { id: "Fire", label: "Fire", hex: "#E87E3C", tag: "Ember Flame" },
+    { id: "Fell", label: "Fell", hex: "#D85730", tag: "Giant's Flame" },
+    { id: "Lightning", label: "Lightning", hex: "#D4CC96", tag: "Ancient Bolt" },
+    { id: "Sacred", label: "Sacred", hex: "#C6AE74", tag: "Erdtree Grace" },
+    { id: "Magic", label: "Magic", hex: "#6DAAB3", tag: "Glintstone" },
+    { id: "Cold", label: "Cold", hex: "#A8CAD9", tag: "Carian Frost" },
+    { id: "Poison", label: "Poison", hex: "#7EA663", tag: "Venom Mire" },
+    { id: "Bloody", label: "Bloody", hex: "#BA4B48", tag: "Mohgwyn Crimson" },
+    { id: "Occult", label: "Occult", hex: "#B8B8C0", tag: "Spectral Ash" },
+    { id: "Bolt", label: "Bolt", hex: "#DC8573", tag: "Dragoncrest" },
+    { id: "Soporific", label: "Soporific", hex: "#A894D1", tag: "St. Trina Mist" },
+    { id: "Frenzied", label: "Frenzied", hex: "#DBB74E", tag: "Frenzy Yellow" },
+    { id: "Magma", label: "Magma", hex: "#F19D41", tag: "Gelmir Magma" },
+    { id: "Rotten", label: "Rotten", hex: "#BA7A72", tag: "Scarlet Aeonia" },
+    { id: "Cursed", label: "Cursed", hex: "#9E7646", tag: "Omen Bronze" },
+    { id: "Night", label: "Night", hex: "#527CE0", tag: "Nokron Starlight" },
+    { id: "Gravitational", label: "Gravitational", hex: "#9B86BD", tag: "Gravity Violet" },
+    { id: "Blessed", label: "Blessed", hex: "#C4B284", tag: "Sanctified Gold" },
+    { id: "Bestial", label: "Bestial", hex: "#B5A486", tag: "Farum Stone" },
+    { id: "Fated", label: "Fated", hex: "#B4B18C", tag: "Destined Ash" },
+  ];
+
+  const THEME_BG_TEXTURE_KEYS = new Set([
+    "base_main",
+    "base_panel",
+    "boss_name_base",
+    "slot_base",
+  ]);
+  const THEME_CHROME_SPRITE_KEYS = [
+    "base_main", "base_panel", "boss_name_base", "slot_base",
+    "line_h", "line_v", "line_v_full", "equip_waku", "equip_deco",
+    "arts_waku", "sl_cursor", "bright_waku", "cursor_wide", "cursor_half",
+    "cursor_top", "cond_waku", "arrow", "hp_base", "boss_bar_deco",
+    "boss_bar_deco_l", "cb_empty", "cb_full", "ic_equip", "ic_weapon",
+    "ic_map", "ic_grace", "ic_stat_mini", "ic_option", "ic_chara",
+    "ic_attack", "ic_guard", "ic_lockon", "ic_zoom_in", "ic_zoom_out",
+    "grip_1h", "grip_2h",
+  ];
+  const THEME_CSS_OVERRIDE_KEYS = [
+    "--accent-rgb", "--accent-bright-rgb", "--accent-hi-rgb", "--accent-peak-rgb",
+    "--border-rgb", "--border-dim-rgb", "--surface-rgb", "--surface-hi-rgb", "--surface-deep-rgb",
+    "--bg-canvas", "--bg-sidebar", "--bg-topbar", "--bg-surface",
+    "--bg-row-even", "--bg-row-odd", "--bg-row-hover", "--bg-row-selected",
+    "--bg-row-equipped", "--bg-group-row", "--bg-body",
+    "--bg-glow-1", "--bg-glow-2", "--bg-glow-3",
+    "--bg-grad-0", "--bg-grad-1", "--bg-grad-2", "--bg-grad-3",
+    "--topbar-bg-0", "--topbar-bg-1",
+    "--scroll-track", "--scroll-thumb", "--scroll-thumb-hi",
+    "--border-subtle", "--border-strong", "--border-focus",
+    "--text-main", "--text-muted", "--text-dim", "--text-gold",
+    "--text-gold-bright", "--text-amber", "--text-peak",
+    "--banner-bg", "--banner-border",
+  ];
+
+  function hexToRgbTuple(hex) {
+    const clean = String(hex || "#BFA97A").replace("#", "");
+    const n = parseInt(clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean, 16);
+    if (!Number.isFinite(n)) return [191, 169, 122];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbToHsl(r, g, b) {
+    const rn = r / 255;
+    const gn = g / 255;
+    const bn = b / 255;
+    const mx = Math.max(rn, gn, bn);
+    const mn = Math.min(rn, gn, bn);
+    const l = (mx + mn) * 0.5;
+    if (mx === mn) return [0, 0, l];
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h = 0;
+    if (mx === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (mx === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    return [h / 6, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    const hn = ((h % 1) + 1) % 1;
+    const sn = Math.max(0, Math.min(1, s));
+    const ln = Math.max(0, Math.min(1, l));
+    if (sn === 0) {
+      const v = Math.round(ln * 255);
+      return [v, v, v];
+    }
+    const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+    const p = 2 * ln - q;
+    const hue2rgb = (t) => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    return [
+      Math.round(hue2rgb(hn + 1 / 3) * 255),
+      Math.round(hue2rgb(hn) * 255),
+      Math.round(hue2rgb(hn - 1 / 3) * 255),
+    ];
+  }
+
+  function rgbCssTuple(rgb) {
+    return `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`;
+  }
+
+  function rgbToHex(rgb) {
+    return "#" + rgb.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
+  }
+
+  function applyThemeCssVars(theme) {
+    const rs = document.documentElement.style;
+    if (!theme || theme.isDefault) {
+      for (const k of THEME_CSS_OVERRIDE_KEYS) rs.removeProperty(k);
+      return;
+    }
+    const [tr, tg, tb] = hexToRgbTuple(theme.hex);
+    const [h, s, l] = rgbToHsl(tr, tg, tb);
+    const bgSat = Math.min(s * 0.42, 0.24);
+    const surfRgb = hslToRgb(h, bgSat, 0.068);
+    const surfHiRgb = hslToRgb(h, Math.min(bgSat * 1.05, 0.26), 0.115);
+    const surfDeepRgb = hslToRgb(h, bgSat * 0.9, 0.042);
+    const canvasRgb = hslToRgb(h, bgSat, 0.064);
+    const sidebarRgb = hslToRgb(h, bgSat * 0.95, 0.056);
+    const groupRowRgb = hslToRgb(h, bgSat * 0.95, 0.088);
+    const glow1Rgb = hslToRgb(h, Math.min(s * 0.48, 0.30), 0.25);
+    const glow2Rgb = hslToRgb(h, Math.min(s * 0.44, 0.26), 0.17);
+    const grad1Rgb = hslToRgb(h, bgSat * 0.9, 0.105);
+    const grad2Rgb = hslToRgb(h, bgSat * 0.95, 0.13);
+    const rowEqRgb = hslToRgb(h, Math.min(s * 0.48, 0.30), 0.16);
+    const scrollThumb = hslToRgb(h, Math.min(s * 0.36, 0.24), 0.26);
+    const scrollHi = hslToRgb(h, Math.min(s * 0.42, 0.28), 0.40);
+
+    const accSat = s < 0.08 ? s : Math.max(0.28, Math.min(0.88, s));
+    const accRgb = hslToRgb(h, accSat, Math.max(0.58, Math.min(0.72, l)));
+    const accBrightRgb = hslToRgb(h, Math.min(0.95, accSat * 1.06), Math.max(0.56, Math.min(0.70, l + 0.02)));
+    const accHiRgb = hslToRgb(h, Math.min(0.96, accSat * 1.05), Math.max(0.68, Math.min(0.78, l + 0.09)));
+    const accPeakRgb = hslToRgb(h, Math.min(0.92, accSat * 0.96), 0.80);
+    const borderRgb = hslToRgb(h, Math.min(0.68, accSat * 0.72), 0.44);
+    const borderDimRgb = hslToRgb(h, Math.min(0.52, accSat * 0.56), 0.36);
+
+    const textMain = hslToRgb(h, Math.min(s * 0.22, 0.16), 0.82);
+    const textMuted = hslToRgb(h, Math.min(s * 0.22, 0.18), 0.56);
+    const textDim = hslToRgb(h, Math.min(s * 0.18, 0.14), 0.40);
+    const textGoldBright = hslToRgb(h, Math.min(s * 0.35, 0.28), 0.92);
+
+    rs.setProperty("--accent-rgb", rgbCssTuple(accRgb));
+    rs.setProperty("--accent-bright-rgb", rgbCssTuple(accBrightRgb));
+    rs.setProperty("--accent-hi-rgb", rgbCssTuple(accHiRgb));
+    rs.setProperty("--accent-peak-rgb", rgbCssTuple(accPeakRgb));
+    rs.setProperty("--border-rgb", rgbCssTuple(borderRgb));
+    rs.setProperty("--border-dim-rgb", rgbCssTuple(borderDimRgb));
+    rs.setProperty("--surface-rgb", rgbCssTuple(surfRgb));
+    rs.setProperty("--surface-hi-rgb", rgbCssTuple(surfHiRgb));
+    rs.setProperty("--surface-deep-rgb", rgbCssTuple(surfDeepRgb));
+
+    rs.setProperty("--bg-body", rgbToHex(canvasRgb));
+    rs.setProperty("--bg-canvas", rgbToHex(canvasRgb));
+    rs.setProperty("--bg-surface", rgbToHex(hslToRgb(h, bgSat, 0.08)));
+    rs.setProperty("--bg-sidebar", `rgba(${rgbCssTuple(sidebarRgb)}, 0.90)`);
+    rs.setProperty("--bg-topbar", `rgba(${rgbCssTuple(surfDeepRgb)}, 0.88)`);
+    rs.setProperty("--bg-row-even", `rgba(${rgbCssTuple(canvasRgb)}, 0.72)`);
+    rs.setProperty("--bg-row-odd", `rgba(${rgbCssTuple(surfRgb)}, 0.78)`);
+    rs.setProperty("--bg-row-hover", `rgba(${rgbCssTuple(accRgb)}, 0.14)`);
+    rs.setProperty("--bg-row-selected", `rgba(${rgbCssTuple(accRgb)}, 0.22)`);
+    rs.setProperty("--bg-row-equipped", `rgba(${rgbCssTuple(rowEqRgb)}, 0.65)`);
+    rs.setProperty("--bg-group-row", `rgba(${rgbCssTuple(groupRowRgb)}, 0.92)`);
+    rs.setProperty("--bg-glow-1", `rgba(${rgbCssTuple(glow1Rgb)}, 0.34)`);
+    rs.setProperty("--bg-glow-2", `rgba(${rgbCssTuple(glow2Rgb)}, 0.28)`);
+    rs.setProperty("--bg-glow-3", `rgba(${rgbCssTuple(glow2Rgb)}, 0.24)`);
+    rs.setProperty("--bg-grad-0", `rgba(${rgbCssTuple(surfDeepRgb)}, 0.90)`);
+    rs.setProperty("--bg-grad-1", `rgba(${rgbCssTuple(grad1Rgb)}, 0.78)`);
+    rs.setProperty("--bg-grad-2", `rgba(${rgbCssTuple(grad2Rgb)}, 0.72)`);
+    rs.setProperty("--bg-grad-3", `rgba(${rgbCssTuple(surfDeepRgb)}, 0.92)`);
+    rs.setProperty("--topbar-bg-0", `rgba(${rgbCssTuple(surfDeepRgb)}, 0.95)`);
+    rs.setProperty("--topbar-bg-1", `rgba(${rgbCssTuple(surfRgb)}, 0.85)`);
+    rs.setProperty("--scroll-track", rgbToHex(surfDeepRgb));
+    rs.setProperty("--scroll-thumb", rgbToHex(scrollThumb));
+    rs.setProperty("--scroll-thumb-hi", rgbToHex(scrollHi));
+
+    rs.setProperty("--border-subtle", `rgba(${rgbCssTuple(borderDimRgb)}, 0.45)`);
+    rs.setProperty("--border-strong", `rgba(${rgbCssTuple(borderRgb)}, 0.80)`);
+    rs.setProperty("--border-focus", rgbToHex(accHiRgb));
+    rs.setProperty("--text-main", rgbToHex(textMain));
+    rs.setProperty("--text-muted", rgbToHex(textMuted));
+    rs.setProperty("--text-dim", rgbToHex(textDim));
+    rs.setProperty("--text-gold", rgbToHex(accRgb));
+    rs.setProperty("--text-gold-bright", rgbToHex(textGoldBright));
+    rs.setProperty("--text-amber", rgbToHex(accHiRgb));
+    rs.setProperty("--text-peak", rgbToHex(accPeakRgb));
+    rs.setProperty("--banner-bg", `rgba(${rgbCssTuple(surfHiRgb)}, 0.88)`);
+    rs.setProperty("--banner-border", `rgba(${rgbCssTuple(accRgb)}, 0.45)`);
+  }
+
+  function recolorSpriteDataUrl(srcUrl, targetRgb, isBgTexture) {
+    return new Promise((resolve) => {
+      if (!srcUrl || !srcUrl.startsWith("data:")) {
+        resolve(srcUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) { resolve(srcUrl); return; }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const idata = ctx.getImageData(0, 0, w, h);
+          const data = idata.data;
+          const [tH, tS, tL] = rgbToHsl(targetRgb[0], targetRgb[1], targetRgb[2]);
+          const lowSatTheme = tS < 0.12;
+          const brightLift = !isBgTexture && tL > 0.65 ? (tL - 0.65) * 0.25 : 0;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3];
+            if (a === 0) continue;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const [, pS, pL] = rgbToHsl(r, g, b);
+            const newS = isBgTexture
+              ? Math.min(tS * 0.38, 0.24)
+              : (lowSatTheme ? tS * 0.65 : Math.min(1.0, tS * (0.45 + 0.75 * pS)));
+            const outL = pL > 0.35 ? Math.min(0.97, pL + brightLift) : pL;
+            const [nr, ng, nb] = hslToRgb(tH, newS, outL);
+            data[i] = nr;
+            data[i + 1] = ng;
+            data[i + 2] = nb;
+          }
+          ctx.putImageData(idata, 0, 0);
+          resolve(canvas.toDataURL("image/png"));
+        } catch (_) {
+          resolve(srcUrl);
+        }
+      };
+      img.onerror = () => resolve(srcUrl);
+      img.src = srcUrl;
+    });
+  }
+
+  async function buildThemedAssets(theme, rawAssets) {
+    if (!theme || theme.isDefault || !rawAssets) return rawAssets || {};
+    const out = Object.assign({}, rawAssets);
+    const targetRgb = hexToRgbTuple(theme.hex);
+    await Promise.all(THEME_CHROME_SPRITE_KEYS.map(async (k) => {
+      if (!rawAssets[k]) return;
+      out[k] = await recolorSpriteDataUrl(rawAssets[k], targetRgb, THEME_BG_TEXTURE_KEYS.has(k));
+    }));
+    return out;
+  }
+
+  function renderThemePickerGrid() {
+    const grid = $("themePickerGrid");
+    if (!grid) return;
+    const raw = state.erMenuAssetsRaw || window.__ER_MENU_ASSETS || {};
+    const curId = state.colorTheme || "default";
+    const curTheme = AFFINITY_THEMES.find((t) => t.id === curId) || AFFINITY_THEMES[0];
+    if ($("sysActiveThemeLbl")) $("sysActiveThemeLbl").textContent = curTheme.label;
+
+    grid.innerHTML = AFFINITY_THEMES.map((t) => {
+      const iconUri = t.isDefault ? (raw.ic_equip || raw.aff_Sacred || "") : (raw[`aff_${t.id}`] || "");
+      const active = t.id === curId;
+      return `<button type="button" class="theme-card${active ? " active" : ""}" data-theme-id="${escHtml(t.id)}">
+        <div class="theme-card-top">
+          ${iconUri ? `<img class="theme-card-ic" src="${iconUri}" alt="" />` : `<span></span>`}
+          <span class="theme-swatch" style="background:${t.hex};"></span>
+        </div>
+        <div class="theme-card-name">${escHtml(t.label)}</div>
+        <div class="theme-card-tag">${escHtml(t.tag)}</div>
+      </button>`;
+    }).join("");
+
+    grid.querySelectorAll(".theme-card[data-theme-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyColorTheme(btn.dataset.themeId, true);
+      });
+    });
+  }
+
+  async function applyColorTheme(themeId, persist = true) {
+    const theme = AFFINITY_THEMES.find((t) => t.id === themeId) || AFFINITY_THEMES[0];
+    const nextId = theme.id;
+    const seq = ++state._themeApplySeq;
+    state.colorTheme = nextId;
+    applyThemeCssVars(theme);
+
+    const raw = state.erMenuAssetsRaw || window.__ER_MENU_ASSETS || {};
+    if (theme.isDefault) {
+      window.__ER_MENU_ASSETS = raw;
+      state.themedAssetCache[nextId] = raw;
+    } else if (state.themedAssetCache[nextId]) {
+      window.__ER_MENU_ASSETS = state.themedAssetCache[nextId];
+    } else {
+      const built = await buildThemedAssets(theme, raw);
+      if (seq !== state._themeApplySeq) return nextId;
+      state.themedAssetCache[nextId] = built;
+      window.__ER_MENU_ASSETS = built;
+    }
+
+    if ($("sysActiveThemeLbl")) $("sysActiveThemeLbl").textContent = theme.label;
+    document.querySelectorAll("#themePickerGrid .theme-card").forEach((c) => {
+      c.classList.toggle("active", c.dataset.themeId === nextId);
+    });
+    hydrateErMenuAssets();
+    if (persist) persistSettings();
+    return nextId;
+  }
+
   function hydrateErMenuAssets() {
     const a = getErMenuAssets();
     const cssVarMap = {
@@ -7146,6 +7742,7 @@
     setSrc("pvCtrlIc", "ic_option");
     setSrc("sysSecIc", "ic_option");
     setSrc("sysInfoIc", "ic_chara");
+    setSrc("sysThemeIc", "ic_option");
     setSrc("eqDetAshSil", "sl_arts");
     setSrc("erSettingsMedallion", "ic_option");
     setSrc("eqIcStatMini", "ic_chara");
@@ -7991,7 +8588,7 @@
           const dur = Math.max(0.1, Number(b.dur || 1));
           const rem = getInterpolatedBuffRem(b);
           const deg = ((1 - Math.max(0, Math.min(1, rem / dur))) * 360).toFixed(1);
-          return `<div class="buff-tile${meta.debuff ? " debuff" : ""}${(state.buffExpFlash && !meta.debuff && rem <= 10) ? " expiring" : ""}" style="--sz:${szPx}px;--deg:${deg}deg">
+          return `<div class="buff-tile${meta.debuff ? " debuff" : ""}${(state.buffExpFlash && !meta.debuff && rem <= (state.buffExpThresholdSec || 10)) ? " expiring" : ""}" style="--sz:${szPx}px;--deg:${deg}deg">
             ${meta.src ? `<img src="${meta.src}" alt="" />` : ""}
             <div class="buff-sweep"></div>
             <div class="buff-ring"></div>
@@ -8000,10 +8597,11 @@
           </div>`;
         }).join("");
       }
+      const expSec = state.buffExpThresholdSec || 10;
       const sample = [
-        ["fex_54", "52", 125, false, false],
-        ["fex_27", "34", 195, false, false],
-        ["fex_134", "9", 285, false, Boolean(state.buffExpFlash)],
+        ["fex_54", "52", 125, false, Boolean(state.buffExpFlash && 52 <= expSec)],
+        ["fex_27", "34", 195, false, Boolean(state.buffExpFlash && 34 <= expSec)],
+        ["fex_134", "9", 285, false, Boolean(state.buffExpFlash && 9 <= expSec)],
         ["fex_53", "22", 160, true, false],
       ];
       return sample.map(([fk, sec, deg, deb, exp]) => {
@@ -8790,6 +9388,8 @@
     const payload = await window.pywebview.api.get_initial_payload();
     state._selfTest = Boolean(payload.selfTestMode);
     if (payload.erMenuAssets && typeof payload.erMenuAssets === "object") {
+      state.erMenuAssetsRaw = payload.erMenuAssets;
+      state.themedAssetCache = { default: payload.erMenuAssets };
       window.__ER_MENU_ASSETS = payload.erMenuAssets;
     }
     state.data = payload.data;
@@ -8863,12 +9463,19 @@
     setPipMapBuffHud(typeof cfg.pipMapBuffHud === "boolean" ? cfg.pipMapBuffHud : true, false);
     state.buffExpFlash = typeof cfg.buffExpFlash === "boolean" ? cfg.buffExpFlash : true;
     state.buffHideLooping = typeof cfg.buffHideLooping === "boolean" ? cfg.buffHideLooping : true;
+    if (cfg.manualHiddenBuffs && typeof cfg.manualHiddenBuffs === "object" && !Array.isArray(cfg.manualHiddenBuffs)) {
+      state.manualHiddenBuffs = Object.assign({}, cfg.manualHiddenBuffs);
+    }
+    if (typeof cfg.colorTheme === "string" && AFFINITY_THEMES.some((t) => t.id === cfg.colorTheme)) {
+      state.colorTheme = cfg.colorTheme;
+    }
     if (["bottom-right", "top-right", "bottom-left", "top-left"].includes(cfg.pipCorner)) state.pipCorner = cfg.pipCorner;
     if (["below", "inside"].includes(cfg.pipBossPlacement)) state.pipBossPlacement = cfg.pipBossPlacement;
     if (["weapon", "header", "map"].includes(cfg.pipGripPlacement)) state.pipGripPlacement = cfg.pipGripPlacement;
     if (["hud", "map", "stats"].includes(cfg.pvPreviewMode)) state.pvPreviewMode = cfg.pvPreviewMode;
     applyBossPlacementClass();
     updateHiddenLoopBuffsUi();
+    applyBuffExpThreshold(typeof cfg.buffExpThresholdSec === "number" ? cfg.buffExpThresholdSec : 10, false, false);
     applyBuffSweepOpacity(typeof cfg.buffSweepOpacity === "number" ? cfg.buffSweepOpacity : 30, false, false);
     applyBuffTextOpacity(typeof cfg.buffTextOpacity === "number" ? cfg.buffTextOpacity : 75, false, false);
     state.enemyShowStatuses = typeof cfg.enemyShowStatuses === "boolean" ? cfg.enemyShowStatuses : true;
@@ -8947,7 +9554,7 @@
     applySavePayload(payload.save, true);
     updateStatInputsDom();
     renderTableHeader();
-    hydrateErMenuAssets();
+    await applyColorTheme(state.colorTheme || "default", false);
     bindUiEvents();
     bindEquipUiEvents();
     bindMapUiEvents();
@@ -9489,6 +10096,7 @@
         setPipBuffHud(true, false);
         setPipMapBuffHud(true, false);
         state.buffExpFlash = true;
+        applyBuffExpThreshold(10, false, false);
         applyBuffSweepOpacity(30, false, false);
         applyBuffTextOpacity(75, false, false);
         state.ramLive = true;
@@ -10304,6 +10912,133 @@
         this.testV21Features()
           .then((r) => { window.__ERR_V21_RESULT = r; })
           .catch((err) => { window.__ERR_V21_RESULT = { error: String(err) }; });
+      },
+      async testV22Features() {
+        const prevView = state.activeView;
+        const prevSysTab = state.sysSubTab;
+        const prevMode = state.pipMode;
+        const prevRamLive = state.ramLive;
+        const prevBuffs = state.ramBuffs.slice();
+        const prevManual = Object.assign({}, state.manualHiddenBuffs || {});
+        const prevExpSec = state.buffExpThresholdSec;
+        const prevExpFlash = state.buffExpFlash;
+        const prevTheme = state.colorTheme;
+        const prevTwoHand = state.twoHand;
+        const prevCorner = state.pipCorner;
+        const prevZoom = mapState.zoom;
+
+        // 1. Hotkeys: 17 total, all blank by default, new actions dispatch cleanly
+        await switchMainView("system");
+        if (window.__switchSysSubTab) window.__switchSysSubTab("hotkeys");
+        const kbRows = document.querySelectorAll("#keybindsList .kb-row").length;
+        const allBlankDefault = Object.keys(state.defaultKeybinds).length === 17 &&
+          Object.values(state.defaultKeybinds).every((v) => v === "");
+        await handleGlobalHotkey("toggleTwoHand");
+        const hk2hToggled = state.twoHand === !prevTwoHand;
+        await handleGlobalHotkey("toggleTwoHand");
+        const zBefore = mapState.zoom;
+        await handleGlobalHotkey("mapZoomIn");
+        const hkZoomedIn = mapState.zoom > zBefore;
+        await handleGlobalHotkey("mapZoomOut");
+        mapState.zoom = prevZoom;
+
+        // 2. Manual buff hide + right-click + configurable expiry threshold
+        state.ramLive = true;
+        state.buffExpFlash = true;
+        applyBuffExpThreshold(25, false, false);
+        const expLblOk = Boolean($("buffExpFlashLbl") && $("buffExpFlashLbl").textContent.includes("25s"));
+        await setPipMode("stats");
+        window.__onLiveRamBuffs([
+          { id: 1730, iconId: 20406, rem: 20.0, dur: 30.0 },
+          { id: 1766, iconId: 20422, rem: 40.0, dur: 420.0 },
+        ]);
+        const sBox = $("pipStatsBuffBox");
+        const tilesBefore = sBox ? sBox.querySelectorAll(".buff-tile") : [];
+        const customThresholdExpOk = Boolean(
+          tilesBefore.length === 2 &&
+          tilesBefore[0].classList.contains("expiring") &&
+          !tilesBefore[1].classList.contains("expiring")
+        );
+        if (tilesBefore[0]) {
+          tilesBefore[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        }
+        const rightClickHiddenOk = Boolean(
+          state.manualHiddenBuffs["1730"] &&
+          getVisiblePlayerBuffs().length === 1 &&
+          sBox && sBox.querySelectorAll(".buff-tile").length === 1
+        );
+        unhideManualBuff(1730);
+        const unhideOk = Boolean(
+          !state.manualHiddenBuffs["1730"] &&
+          getVisiblePlayerBuffs().length === 2
+        );
+
+        // 3. Color themes: 25 total, canvas sprite recoloring + clean default restore
+        if (window.__switchSysSubTab) window.__switchSysSubTab("themes");
+        const themeCardsOk = document.querySelectorAll("#themePickerGrid .theme-card").length === 25;
+        await applyColorTheme("default", false);
+        const defWaku = document.documentElement.style.getPropertyValue("--er-equip-waku");
+        const defHpBar = (getErMenuAssets() || {}).boss_bar_hp || "";
+        await applyColorTheme("Magic", false);
+        const magicWaku = document.documentElement.style.getPropertyValue("--er-equip-waku");
+        const magicHpBar = (getErMenuAssets() || {}).boss_bar_hp || "";
+        const magicThemeHexOk = Boolean(document.documentElement.style.getPropertyValue("--accent-rgb")) && magicWaku !== defWaku && magicHpBar === defHpBar;
+        await applyColorTheme("Bloody", false);
+        const bloodyWaku = document.documentElement.style.getPropertyValue("--er-equip-waku");
+        const bloodyDistinctOk = bloodyWaku !== magicWaku && bloodyWaku !== defWaku;
+        await applyColorTheme("default", false);
+        const restoredDefaultOk = !document.documentElement.style.getPropertyValue("--accent-rgb") &&
+          document.documentElement.style.getPropertyValue("--er-equip-waku") === defWaku;
+
+        // Restore everything cleanly
+        state.manualHiddenBuffs = prevManual;
+        applyBuffExpThreshold(prevExpSec, false, false);
+        state.buffExpFlash = prevExpFlash;
+        state.ramBuffs = prevBuffs;
+        state.ramLive = prevRamLive;
+        setPipCorner(prevCorner, false, false);
+        await applyColorTheme(prevTheme || "default", false);
+        await setPipMode(prevMode);
+        await switchMainView(prevView);
+        if (prevSysTab && window.__switchSysSubTab) window.__switchSysSubTab(prevSysTab);
+        renderPipBuffBoxes();
+
+        return {
+          ok: (
+            KEYBIND_ACTIONS.length === 17 &&
+            kbRows === 17 &&
+            allBlankDefault &&
+            hk2hToggled &&
+            hkZoomedIn &&
+            expLblOk &&
+            customThresholdExpOk &&
+            rightClickHiddenOk &&
+            unhideOk &&
+            AFFINITY_THEMES.length === 25 &&
+            themeCardsOk &&
+            magicThemeHexOk &&
+            bloodyDistinctOk &&
+            restoredDefaultOk
+          ),
+          kbRows,
+          allBlankDefault,
+          hk2hToggled,
+          hkZoomedIn,
+          expLblOk,
+          customThresholdExpOk,
+          rightClickHiddenOk,
+          unhideOk,
+          themeCardsOk,
+          magicThemeHexOk,
+          bloodyDistinctOk,
+          restoredDefaultOk,
+        };
+      },
+      startV22Test() {
+        window.__ERR_V22_RESULT = null;
+        this.testV22Features()
+          .then((r) => { window.__ERR_V22_RESULT = r; })
+          .catch((err) => { window.__ERR_V22_RESULT = { error: String(err) }; });
       },
     };
 

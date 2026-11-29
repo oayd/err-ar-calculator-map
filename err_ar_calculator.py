@@ -25,7 +25,7 @@ import memory_reader
 import regulation_extractor
 import save_reader
 
-APP_VERSION = "2.1.5"
+APP_VERSION = "2.2.0"
 GITHUB_REPO = "oayd/err-ar-calculator-map"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -315,13 +315,23 @@ def build_inlined_html() -> str:
 
 
 DEFAULT_KEYBINDS: Dict[str, str] = {
-    "togglePipMap": "Ctrl+Shift+M",
-    "togglePipStats": "Ctrl+Shift+S",
-    "togglePipClickThrough": "Ctrl+Shift+G",
-    "toggleFollow": "Ctrl+Shift+F",
-    "focusPipSearch": "Ctrl+Shift+K",
-    "toggleOverlayHide": "Ctrl+Shift+H",
+    "togglePipMap": "",
+    "togglePipHud": "",
+    "togglePipStats": "",
+    "cyclePipMode": "",
+    "toggleOverlayHide": "",
+    "togglePipClickThrough": "",
+    "toggleFollow": "",
+    "focusPipSearch": "",
+    "mapZoomIn": "",
+    "mapZoomOut": "",
+    "togglePipBossHud": "",
+    "cycleBossDesign": "",
     "toggleBossResMode": "",
+    "togglePipBuffHud": "",
+    "toggleTwoHand": "",
+    "cyclePipOpacity": "",
+    "cyclePipCorner": "",
 }
 
 _VK_SPECIAL: Dict[str, int] = {
@@ -739,9 +749,13 @@ class CalculatorApi:
     def get_initial_payload(self) -> Dict[str, Any]:
         save_path = save_reader.find_default_save()
         cfg = self._load_settings()
+        if not self._self_test_mode and not cfg.get("keybindsBlankResetV22"):
+            cfg["keybinds"] = dict(DEFAULT_KEYBINDS)
+            cfg["keybindsBlankResetV22"] = True
+            self.save_settings(cfg)
         binds = dict(DEFAULT_KEYBINDS)
         if isinstance(cfg.get("keybinds"), dict):
-            binds.update({k: str(v or "") for k, v in cfg["keybinds"].items()})
+            binds.update({k: str(v or "") for k, v in cfg["keybinds"].items() if k in DEFAULT_KEYBINDS})
         if not self._self_test_mode:
             self._hotkey_errors = self._hotkeys.start(binds)
         return {
@@ -770,6 +784,7 @@ class CalculatorApi:
             self._hotkey_errors = self._hotkeys.update_binds(clean)
             cfg = self._load_settings()
             cfg["keybinds"] = clean
+            cfg["keybindsBlankResetV22"] = True
             self.save_settings(cfg)
         return {"keybinds": clean, "errors": dict(self._hotkey_errors)}
 
@@ -2134,6 +2149,7 @@ class CalculatorApi:
             elif not self._regulation_path and "regulationPath" not in merged:
                 merged.pop("regulationPath", None)
             merged.setdefault("keybinds", dict(DEFAULT_KEYBINDS))
+            merged["keybindsBlankResetV22"] = True
             with open(settings_file_path(), "w", encoding="utf-8") as fh:
                 json.dump(merged, fh, indent=2)
             return True
@@ -2969,6 +2985,18 @@ def run_self_test(report_path: Optional[str]):
                     break
                 time.sleep(0.03)
             assert v21_res and v21_res.get("ok"), f"v2.1.0 features test failed: {v21_res}"
+            assert len(DEFAULT_KEYBINDS) == 17 and all(v == "" for v in DEFAULT_KEYBINDS.values()), (
+                f"Expected 17 blank DEFAULT_KEYBINDS, got {DEFAULT_KEYBINDS}"
+            )
+            w.evaluate_js("window.__ERR_TEST.startV22Test()")
+            v22_res = None
+            v22_deadline = time.time() + 12.0
+            while time.time() < v22_deadline:
+                v22_res = w.evaluate_js("window.__ERR_V22_RESULT")
+                if v22_res is not None:
+                    break
+                time.sleep(0.03)
+            assert v22_res and v22_res.get("ok"), f"v2.2 features test failed: {v22_res}"
             w.evaluate_js("window.__ERR_TEST.openCalcTab()")
 
             final_sum = w.evaluate_js("window.__ERR_TEST.getSummary()")
