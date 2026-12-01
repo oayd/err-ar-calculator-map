@@ -174,7 +174,7 @@ def unpack_regulation_params(
     optional = (
         set(optional_names)
         if optional_names is not None
-        else ({"magic.param", "npcparam.param"} if wanted_names is None else set())
+        else ({"magic.param", "npcparam.param", "equipparamgem.param"} if wanted_names is None else set())
     )
     all_wanted = wanted | optional
 
@@ -958,6 +958,18 @@ def build_weapon_payload_from_params(
         npc_def = dict(fallback_data.get("npcDef") or {})
         boss_presets = list(fallback_data.get("bossPresets") or [])
 
+    gems: Dict[str, str] = {}
+    if fallback_data and isinstance(fallback_data.get("gems"), dict):
+        for k, v in fallback_data["gems"].items():
+            if v:
+                gems[str(k)] = str(v)
+    if "equipparamgem.param" in params:
+        gem_rows = parse_param_rows(params["equipparamgem.param"], 96)
+        for gid, gr in gem_rows:
+            sa_id = _s32(gr, 24)
+            if sa_id > 0 and sa_id in arts_names:
+                gems[str(gid)] = arts_names[sa_id]
+
     return {
         "mod": _detect_mod_label(mod_dir, fallback_data, mod_label),
         "weaponTypes": {str(k): v for k, v in sorted(weapon_types.items())},
@@ -973,6 +985,7 @@ def build_weapon_payload_from_params(
         "greases": greases,
         "ammo": ammo,
         "spells": spells,
+        "gems": gems,
         "npcDef": npc_def,
         "bossPresets": boss_presets,
     }

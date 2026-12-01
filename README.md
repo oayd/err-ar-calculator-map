@@ -1,6 +1,14 @@
-# Elden Ring Weapon Calculator & Map — v2.2.0 (ERR v2.3.10.1)
+# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.0 (ERR v2.3.10.1)
 
-A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, interactive live World Map, and an always-on-top in-game HUD overlay.
+A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, 3D Hitboxes & Dead-Angle Moveset Analyzer, interactive live World Map, and an always-on-top in-game HUD overlay.
+
+## What's New in v2.3.0: 3D Hitboxes, Dead-Angles, Ashes of War & Real VFX/SFX
+- **3D Hitboxes & Dead-Angle Moveset Analyzer (`Hitboxes` Tab)**: Inspect `203` ERR weapon movesets (`479` melee weapons) and `258` Ashes of War / unique weapon skills with an interactive WebGL2 3D Havok skeleton (`c0000`), authentic player armor + weapon FLVER models (custom ERR models supported), and live red target dummy hit-stun reactions (`Micro Flinch` through `Launch / Knockback`).
+- **Turned-Hitbox Modes (`Faster Hits Only` vs `Faster + Miss-Recovery`)**: Simulate `Turn` and `Pre-Turn` angles with guaranteed-hit validation across attack capsules, plus sidebar/selector indicators (`✦`) showing which skills and swings gain **Faster + Miss-Recovery** vs **Faster Hits Only** (`+frames saved`, `turn deg`, Left/Right turn direction).
+- **Persistent 1H / 2H Grip Selector Across All Ashes of War**: Toggle `1H` or `2H` across all Ashes of War without resetting when switching between paired and single weapons.
+- **Bullet Hitboxes & Authentic `.fxr` 3D VFX**: Simulates skill and projectile bullets (homing, spreading, child bursts, pillars, ground waves) alongside multi-layer `.fxr` flipbook particles, real `.fxr` colors, swept blade ribbons, vertical light pillars, expanding ground rings, and translucent Fresnel shockwave shells — plus proper Roar AoW (`L2`) & Buffed R2 animations (`30640`–`30655`).
+- **Normalized & Balanced Combat Audio (`50%` Default)**: Extracts real Elden Ring `.wem` weapon/skill SFX (`Play_c` / `Play_s`) routed through a WebAudio `DynamicsCompressorNode`, per-buffer RMS normalization, multi-layer attenuation, and duplicate-event suppression with a persistent mute toggle and volume slider (default `50%`).
+- **Settings-Preserving Auto-Updates**: `save_settings` merges updates cleanly onto your existing `err_ar_settings.json` on disk so upgrading never overwrites your saved themes, keybinds, favorites, hidden buffs, PiP bounds, or custom `regulation.bin` path.
 
 ## What's New in v2.2.0: Affinity Color Themes, 17 Global Hotkeys & Buff QoL
 - **25 Affinity Color Themes (`System → Color Themes`)**: Choose **Default Gold** or any of the **24 infusable ERR affinities**, dynamically recoloring the authentic Elden Ring UI chrome frames, borders, dividers, cursors, checkboxes, medallions, and subtle background tints from each affinity icon while keeping weapon, item, buff, map, and boss HP bar colors intact.
@@ -62,8 +70,8 @@ Download `ERR_AR_Calculator.exe` from the [GitHub Releases](../../releases) page
 > **One-Click Local Asset Extraction**: Due to copyright, pre-rendered map tiles (`map_cache/`), map icons (`err_map_icons.json.gz`), and extracted item icons (`er_ui_icons.json.gz`) are not bundled in the public repository or executable. When running locally with a Steam install of Elden Ring, open **Map → Extract Game Maps & Icons** or **System → Mod / Regulation Source → Extract ER UI Icons** to unpack native assets directly from your copy of the game.
 
 ## User Guides
-- **[Quick-Start Guide (PDF, 6 pages)](docs/ERR_AR_Calculator_Quick_Start_Guide.pdf)** — fast setup, all 5 tabs, Stacked HUD, live 1H/2H AR, hotkeys, and quick fixes.
-- **[Complete User Guide (PDF, 14 pages)](docs/ERR_AR_Calculator_Complete_User_Guide.pdf)** — full reference covering Equipment, Armory (24 affinity icons, 44 weapon-class icons, Respec Optimizer, defense math), World Map (15 categories), PiP Viewer & Overlay, Boss HUD, Buff Timers, custom `regulation.bin` extraction, and offline RAM FAQ.
+- **[Quick-Start Guide (PDF, 7 pages)](docs/ERR_AR_Calculator_Quick_Start_Guide.pdf)** — fast setup, all 6 tabs (including 3D Hitboxes & Ashes of War), Stacked HUD, live 1H/2H AR, hotkeys, and quick fixes.
+- **[Complete User Guide (PDF, 15 pages)](docs/ERR_AR_Calculator_Complete_User_Guide.pdf)** — full reference covering Equipment, Armory (24 affinity icons, 44 weapon-class icons, Respec Optimizer, defense math), 3D Hitboxes & Dead-Angle Moveset Analyzer (Ashes of War, VFX/SFX, 1H/2H grip), World Map (17 categories), PiP Viewer & Overlay, Boss HUD, Buff Timers, Auto-Updater, custom `regulation.bin` extraction, and offline RAM FAQ.
 
 ## Building from Source
 Requires Python 3.13+ on Windows:

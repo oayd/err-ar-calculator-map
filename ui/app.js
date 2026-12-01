@@ -622,6 +622,7 @@
     buffSweepOpacity: 30,
     buffTextOpacity: 75,
     colorTheme: "default",
+    sweepQuality: "high",
     erMenuAssetsRaw: null,
     themedAssetCache: {},
     _themeApplySeq: 0,
@@ -656,7 +657,7 @@
     domColsSpec: [],
     erUiIcons: null,
     modSource: null,
-    appVersion: "2.2.0",
+    appVersion: "2.3.0",
     updateState: null,
     _updateToastShownVer: "",
     promptMode: "auto",
@@ -2199,7 +2200,8 @@
     const wtName = state.data.weaponTypes[String(w.wt)] || "";
     $("drawerTitle").textContent = `${w.name} +${res.lv} (${wtName})`;
     $("badgeDType").textContent = `Dmg: ${w.physTypes || "-"}`;
-    $("badgeSkill").textContent = `Skill: ${w.skill || "-"}`;
+    const slotEntInsp = getEquippedSlotForWeapon(w.id);
+    $("badgeSkill").textContent = `Skill: ${getMountedSlotSkill(slotEntInsp, w)}`;
 
     const bBuff = $("badgeBuff");
     bBuff.textContent = w.buffable ? "Grease OK" : "No Grease";
@@ -2489,9 +2491,35 @@
   function cloneEquipSlots(slots) {
     const cp = (arr) => [0, 1, 2].map((i) => {
       const e = arr && arr[i];
-      return e && e.weaponId ? { weaponId: Number(e.weaponId), level: Number(e.level) || 0 } : null;
+      if (!e || !e.weaponId) return null;
+      const out = { weaponId: Number(e.weaponId), level: Number(e.level) || 0 };
+      if (e.gemId) out.gemId = Number(e.gemId);
+      return out;
     });
     return { rh: cp(slots && slots.rh), lh: cp(slots && slots.lh) };
+  }
+
+  function getMountedSlotSkill(slotEnt, weapon) {
+    const gid = slotEnt && slotEnt.gemId ? String(slotEnt.gemId) : "";
+    const mounted = gid && state.data && state.data.gems ? state.data.gems[gid] : "";
+    return mounted || (weapon && weapon.skill) || "-";
+  }
+
+  function getEquippedSlotForWeapon(wid) {
+    if (!wid) return null;
+    const sel = state.equipSelectedSlot;
+    if (sel && state.equippedSlots && state.equippedSlots[sel.kind] && state.equippedSlots[sel.kind][sel.idx]) {
+      const s = state.equippedSlots[sel.kind][sel.idx];
+      if (s.weaponId === wid) return s;
+    }
+    const candidates = [];
+    for (const k of ["rh", "lh"]) {
+      for (const s of ((state.equippedSlots && state.equippedSlots[k]) || [])) {
+        if (s && s.weaponId === wid) candidates.push(s);
+      }
+    }
+    if (!candidates.length) return null;
+    return candidates.find((c) => c.gemId) || candidates[0];
   }
 
   function rebuildEquippedMapFromSlots() {
@@ -2506,18 +2534,45 @@
   }
 
   function loadEquipSlotsFromChar(ch) {
-    const norm = (e) => (e && e.weaponId ? { weaponId: Number(e.weaponId), level: Number(e.level) || 0 } : null);
+    const saveCharMatch = (ch && ch.source === "ram" && Array.isArray(state.characters))
+      ? state.characters.find((c) => c && c.name === ch.name)
+      : null;
+    const findSavedGem = (kind, idx, wid, lv) => {
+      const checkArr = (arr) => {
+        if (!Array.isArray(arr)) return null;
+        const atIdx = arr[idx];
+        if (atIdx && Number(atIdx.weaponId) === wid && atIdx.gemId) return Number(atIdx.gemId);
+        const byWep = arr.find((x) => x && Number(x.weaponId) === wid && Number(x.level || 0) === lv && x.gemId);
+        return byWep ? Number(byWep.gemId) : null;
+      };
+      const curArr = state.savedEquipSlots && state.savedEquipSlots[kind];
+      const g1 = checkArr(curArr);
+      if (g1) return g1;
+      if (saveCharMatch) {
+        return checkArr(kind === "rh" ? saveCharMatch.rightHand : saveCharMatch.leftHand);
+      }
+      return null;
+    };
+    const norm = (e, kind, idx) => {
+      if (!e || !e.weaponId) return null;
+      const wid = Number(e.weaponId);
+      const lv = Number(e.level) || 0;
+      const obj = { weaponId: wid, level: lv };
+      const gid = e.gemId ? Number(e.gemId) : (ch && ch.source === "ram" ? findSavedGem(kind, idx, wid, lv) : null);
+      if (gid) obj.gemId = gid;
+      return obj;
+    };
     const rh = [null, null, null];
     const lh = [null, null, null];
     if (ch && (Array.isArray(ch.rightHand) || Array.isArray(ch.leftHand))) {
       for (let i = 0; i < 3; i++) {
-        rh[i] = Array.isArray(ch.rightHand) ? norm(ch.rightHand[i]) : null;
-        lh[i] = Array.isArray(ch.leftHand) ? norm(ch.leftHand[i]) : null;
+        rh[i] = Array.isArray(ch.rightHand) ? norm(ch.rightHand[i], "rh", i) : null;
+        lh[i] = Array.isArray(ch.leftHand) ? norm(ch.leftHand[i], "lh", i) : null;
       }
     } else if (ch && Array.isArray(ch.equipped)) {
       for (let i = 0; i < 3; i++) {
-        rh[i] = norm(ch.equipped[i]);
-        lh[i] = norm(ch.equipped[i + 3]);
+        rh[i] = norm(ch.equipped[i], "rh", i);
+        lh[i] = norm(ch.equipped[i + 3], "lh", i);
       }
     }
     state.savedEquipSlots = cloneEquipSlots({ rh, lh });
@@ -2569,6 +2624,7 @@
     state.talismanIds = state.savedGear.talismans.slice();
     syncGearDropdownValues();
     recomputeActiveBuffs();
+    if (state.activeView === "sweeps" && sweepState.viewMode === "3d") syncSweep3dScene(true);
 
     matchEquippedLevels(false);
     updateStatInputsDom();
@@ -2614,7 +2670,7 @@
   }
 
   function persistSettings() {
-    if (!window.pywebview || !window.pywebview.api) return;
+    if (state._selfTest || !window.pywebview || !window.pywebview.api) return;
     window.pywebview.api.save_settings({
       twoHand: state.twoHand,
       groupByType: state.groupByType,
@@ -2666,6 +2722,13 @@
       buffSweepOpacity: state.buffSweepOpacity,
       buffTextOpacity: state.buffTextOpacity,
       colorTheme: state.colorTheme,
+      sweepQuality: state.sweepQuality,
+      sweepVolume: Math.round((sweepState.soundVolume ?? 0.50) * 100),
+      sweepSoundEnabled: Boolean(sweepState.soundEnabled),
+      sweepBulletVfx: Boolean(sweepState.showBulletVfx),
+      sweepAutoplay: Boolean(sweepState.autoplay),
+      sweepAowGrip: sweepState.aowGrip || "2H",
+      sweepTurnRule: sweepState.turnRule || "faster",
       enemyShowStatuses: state.enemyShowStatuses,
       enemyShowStance: state.enemyShowStance,
       keybinds: state.keybinds,
@@ -2980,7 +3043,7 @@
     const applyAppUpdateState = (st) => {
       if (!st || typeof st !== "object") return;
       state.updateState = st;
-      const curVer = String(st.currentVersion || state.appVersion || "2.2.0");
+      const curVer = String(st.currentVersion || state.appVersion || "2.3.0");
       state.appVersion = curVer;
       if ($("sysAppVerLbl")) $("sysAppVerLbl").textContent = `v${curVer}`;
       if ($("sysDiagAppVer")) $("sysDiagAppVer").textContent = `v${curVer}`;
@@ -4063,10 +4126,11 @@
 
     $("tabEquipBtn")?.addEventListener("click", () => switchMainView("equip"));
     $("tabCalcBtn").addEventListener("click", () => switchMainView("calc"));
+    $("tabSweepBtn")?.addEventListener("click", () => switchMainView("sweeps"));
     $("tabMapBtn").addEventListener("click", () => switchMainView("map"));
     $("tabPipBtn")?.addEventListener("click", () => switchMainView("pip"));
     $("tabSysBtn")?.addEventListener("click", () => switchMainView("system"));
-    const VIEW_ORDER = ["equip", "calc", "map", "pip", "system"];
+    const VIEW_ORDER = ["equip", "calc", "sweeps", "map", "pip", "system"];
     if ($("erKeyQ")) {
       $("erKeyQ").addEventListener("click", () => {
         const idx = Math.max(0, VIEW_ORDER.indexOf(state.activeView));
@@ -4149,6 +4213,9 @@
       }
     });
     startGamepadLoop();
+    $("showSweepsBtn")?.addEventListener("click", () => {
+      if (state.inspectedRes) openWeaponInSweeps(state.inspectedRes.weapon);
+    });
     $("showOnMapBtn").addEventListener("click", () => {
       if (state.inspectedRes) locateWeaponOnMap(state.inspectedRes.weapon);
     });
@@ -4240,6 +4307,7 @@
     state.talismanIds = state.savedGear.talismans.slice();
     syncGearDropdownValues();
     recomputeActiveBuffs();
+    if (state.activeView === "sweeps" && sweepState.viewMode === "3d") syncSweep3dScene(true);
 
     matchEquippedLevels(false);
     updateStatInputsDom();
@@ -7324,7 +7392,7 @@
     if (!navigator.getGamepads) return;
     let prevBtns = [];
     let lastAxisMove = 0;
-    const VIEW_ORDER = ["equip", "calc", "map", "pip", "system"];
+    const VIEW_ORDER = ["equip", "calc", "sweeps", "map", "pip", "system"];
     const tick = () => {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const pad = pads && Array.from(pads).find((p) => p && p.connected);
@@ -7736,6 +7804,7 @@
     setSrc("erHdrMedallion", "ic_equip");
     setSrc("erNavIcEquip", "ic_equip");
     setSrc("erNavIcCalc", "ic_weapon");
+    setSrc("erNavIcSweep", "ic_attack");
     setSrc("erNavIcMap", a.ic_map ? "ic_map" : "ic_grace");
     setSrc("erNavIcPip", "ic_stat_mini");
     setSrc("erNavIcSys", "ic_option");
@@ -7887,7 +7956,14 @@
     const wtName = state.data.weaponTypes[String(w.wt)] || "";
     if (titleEl) titleEl.textContent = `${w.name} +${res.lv}`;
     if (subEl) subEl.textContent = `${wtName} \u00B7 ${w.aff}${w.physTypes ? " \u00B7 " + w.physTypes : ""}`;
-    if (skillEl) skillEl.textContent = w.skill || "-";
+    if (skillEl) {
+      const selS = state.equipSelectedSlot;
+      const slotEnt = (!state.equipPreviewWid && selS && state.equippedSlots && state.equippedSlots[selS.kind])
+        ? state.equippedSlots[selS.kind][selS.idx]
+        : null;
+      const effSlot = (slotEnt && slotEnt.weaponId === w.id) ? slotEnt : null;
+      skillEl.textContent = getMountedSlotSkill(effSlot, w);
+    }
     if ($("eqDetWeight")) $("eqDetWeight").textContent = (w.weight != null ? Number(w.weight).toFixed(1) : "-");
     if ($("eqDetStance")) $("eqDetStance").textContent = (res.stance != null ? Number(res.stance).toFixed(1) : (w.stance != null ? Number(w.stance).toFixed(1) : "-"));
     if (bigImg) bigImg.src = getItemIconUri("wep", w) || assets.ic_weapon || "";
@@ -8533,6 +8609,12 @@
         openArmoryForSlot(s.kind, s.idx, curEnt ? curEnt.weaponId : (state.equipSelectedWid || 0), lbl);
       });
     }
+    if ($("eqShowSweepsBtn")) {
+      $("eqShowSweepsBtn").addEventListener("click", () => {
+        const res = getEquipSelectedWeaponResult();
+        if (res) openWeaponInSweeps(res.weapon);
+      });
+    }
     if ($("eqShowMapBtn")) {
       $("eqShowMapBtn").addEventListener("click", () => {
         const res = getEquipSelectedWeaponResult();
@@ -8820,18 +8902,21 @@
   }
 
   async function switchMainView(view) {
-    state.activeView = ["equip", "map", "pip", "system"].includes(view) ? view : "calc";
+    state.activeView = ["equip", "sweeps", "map", "pip", "system"].includes(view) ? view : "calc";
     const isEquip = state.activeView === "equip";
+    const isSweeps = state.activeView === "sweeps";
     const isMap = state.activeView === "map";
     const isPip = state.activeView === "pip";
     const isSys = state.activeView === "system";
     const isCalc = state.activeView === "calc";
+    if (!isSweeps && typeof stopSweepPlayback === "function") stopSweepPlayback();
     if (!isCalc && state.equipPickSlot) {
       state.equipPickSlot = null;
       if ($("equipPickBanner")) $("equipPickBanner").classList.add("hidden");
     }
     if ($("tabEquipBtn")) $("tabEquipBtn").classList.toggle("active", isEquip);
     $("tabCalcBtn").classList.toggle("active", isCalc);
+    if ($("tabSweepBtn")) $("tabSweepBtn").classList.toggle("active", isSweeps);
     $("tabMapBtn").classList.toggle("active", isMap);
     if ($("tabPipBtn")) $("tabPipBtn").classList.toggle("active", isPip);
     if ($("tabSysBtn")) $("tabSysBtn").classList.toggle("active", isSys);
@@ -8844,12 +8929,12 @@
     const med = $("erHdrMedallion");
     if (med) {
       const mapMed = a.ic_map ? "ic_map" : "ic_grace";
-      const medKey = isEquip ? "ic_equip" : (isMap ? mapMed : (isSys ? "ic_option" : (isPip ? "ic_stat_mini" : "ic_weapon")));
+      const medKey = isEquip ? "ic_equip" : (isSweeps ? "ic_attack" : (isMap ? mapMed : (isSys ? "ic_option" : (isPip ? "ic_stat_mini" : "ic_weapon"))));
       if (a[medKey]) med.src = a[medKey];
     }
     const titleEl = document.querySelector(".app-title");
     if (titleEl) {
-      const titles = { equip: "Equipment", calc: "Armory", map: "Map", pip: "PiP Viewer", system: "System" };
+      const titles = { equip: "Equipment", calc: "Armory", sweeps: "Hitboxes", map: "Map", pip: "PiP Viewer", system: "System" };
       titleEl.textContent = titles[state.activeView] || "Equipment";
     }
     const helpEl = $("erFooterHelp");
@@ -8857,6 +8942,7 @@
       const helps = {
         equip: "Select slot to inspect or click again to swap in Armory \u2014 cycle [Y] for All Affinities & Optimizer.",
         calc: state.equipPickSlot ? "Click any weapon row to equip it directly to your selected Equipment slot." : "Filter affinities, weapon classes, and requirements \u2014 click any row to inspect, [X/P] to pin compare.",
+        sweeps: "Inspect real 3D Havok hitboxes, chained combos, Ashes of War & ERR TAE timings \u2014 see dead-angles & hear real ER audio.",
         map: "Scroll to zoom, drag to pan, and filter 15 marker categories across The Lands Between, Underground, and Shadow Realm.",
         pip: "Preview and customize the always-on-top Elden Ring Minimap, Enemy Lock-On HUD, and Stats + Buff Timers overlay.",
         system: "Configure custom regulation.bin, Live RAM reader, global hotkeys, map labels, and HUD options.",
@@ -8866,6 +8952,7 @@
 
     if ($("equipWorkspace")) $("equipWorkspace").classList.toggle("hidden", !isEquip);
     $("calcWorkspace").classList.toggle("hidden", !isCalc);
+    if ($("sweepWorkspace")) $("sweepWorkspace").classList.toggle("hidden", !isSweeps);
     $("mapWorkspace").classList.toggle("hidden", !isMap);
     if ($("pipViewerWorkspace")) $("pipViewerWorkspace").classList.toggle("hidden", !isPip);
     if ($("systemWorkspace")) $("systemWorkspace").classList.toggle("hidden", !isSys);
@@ -8874,6 +8961,9 @@
     notifyStreamMode();
     if (isEquip) {
       renderEquipView();
+    } else if (isSweeps) {
+      await ensureSweepsLoaded();
+      renderSweepWorkspace();
     } else if (isMap) {
       await ensureMapLoaded();
       renderMapCanvas();
@@ -9384,6 +9474,2111 @@
     }, { passive: false });
   }
 
+  // Moveset Sweep & Dead-Angle Analyzer
+  const sweepState = {
+    loaded: false,
+    loading: false,
+    loadError: "",
+    _loadPromise: null,
+    data: null,
+    mode: "weapons",
+    search: "",
+    wt: "all",
+    equippedOnly: false,
+    grip: "all",
+    sortBy: "order",
+    spacing: 0.78,
+    viewMode: "3d",
+    quality: "high",
+    speed: 1.0,
+    autoplay: false,
+    showHitbox: true,
+    showTrail: true,
+    showGhost: true,
+    showEnemy: true,
+    showBulletVfx: true,
+    turnMode: "straight",
+    turnRule: "faster",
+    previewTurn: false,
+    soundEnabled: true,
+    soundVolume: 0.50,
+    _prevAudioF: -1,
+    aowKind: "all",
+    aowGrip: "2H",
+    selectedBid: null,
+    selectedAowId: null,
+    aowWeaponBid: null,
+    selectedAid: null,
+    focusedList: "right",
+    chainMode: false,
+    chainAids: [],
+    chainPos: 0,
+    frameIdx: 0,
+    playing: false,
+    rafId: 0,
+    lastPlayTs: 0,
+    renderer3d: null,
+    skeleton3d: null,
+    _skelPromise: null,
+    animCache: {},
+    modelsCache: {},
+    vfxCache: { meshes: {}, textures: {} },
+    _vfxPending: new Set(),
+    lastModelKey: "",
+    lastAnimKey: "",
+    _modelReqSeq: 0,
+    _animReqSeq: 0,
+  };
+
+  const DMG_LEVEL_META = {
+    0: { name: "Micro Flinch", short: "Lv.0 Flinch", stunF: 14 },
+    1: { name: "Light Stagger", short: "Lv.1 Light", stunF: 20 },
+    2: { name: "Medium Stagger", short: "Lv.2 Med", stunF: 40 },
+    3: { name: "Heavy Stagger", short: "Lv.3 Heavy", stunF: 60 },
+    4: { name: "Pancake / Knockdown", short: "Lv.4 Knockdown", stunF: 90 },
+    5: { name: "Pushback", short: "Lv.5 Push", stunF: 70 },
+    6: { name: "Fling / Knockback", short: "Lv.6 Fling", stunF: 120 },
+    7: { name: "Blowback", short: "Lv.7 Blowback", stunF: 90 },
+    8: { name: "Ultra Stagger", short: "Lv.8 Ultra", stunF: 80 },
+    9: { name: "Launch / Uppercut", short: "Lv.9 Launch", stunF: 120 },
+    10: { name: "Light Flinch", short: "Lv.10 Flinch", stunF: 20 },
+    11: { name: "Heavy Blowback", short: "Lv.11 Heavy Blow", stunF: 120 },
+  };
+
+  function segPointDist2D(ax, ay, bx, by, px, py) {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const d2 = vx * vx + vy * vy;
+    if (d2 <= 1e-8) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / d2));
+    return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+  }
+
+  function shouldUseLeftBlade(wep, move, isAow) {
+    if (!move) return false;
+    if (move.grip === "Dual" || (move.aid >= 34000 && move.aid < 35000)) return true;
+    if (!wep || !wep.paired) return false;
+    if (isAow) return (sweepState.aowGrip || "2H") === "2H";
+    return move.grip === "2H";
+  }
+
+  function evaluateMoveDeadAngle(move, weaponLen, refLen, spacingRatio, useLeft = true) {
+    const scale = (weaponLen && refLen) ? (weaponLen / refLen) : 1.0;
+    const scaleFrames = (arr) => (arr || []).map((fr) => [
+      fr[0],
+      fr[1],
+      fr[0] + (fr[2] - fr[0]) * scale,
+      fr[1] + (fr[3] - fr[1]) * scale,
+      fr[4],
+    ]);
+    const frames = scaleFrames(move.frames);
+    const framesL = (useLeft && move.framesL) ? scaleFrames(move.framesL) : null;
+    if (!frames.length) {
+      return {
+        frames: [], framesL: null, dTarget: 1.0, maxReach: 1.0,
+        sIdx: null, bestIdx: null, bestTheta: 0, framesSaved: 0, msSaved: 0,
+        turnDir: "Straight", turnDeg: 0, straightHitF: move.startupF || 0, bestHitF: move.startupF || 0,
+      };
+    }
+    const enemyR = 0.30;
+    const hitR = move.hitR || 0.34;
+    const thresh = hitR + enemyR;
+    const solidMargin = Math.min(0.10, hitR * 0.25);
+    const allPts = framesL ? frames.concat(framesL) : frames;
+    let maxReach = 0.75;
+    for (const fr of allPts) {
+      const r = Math.hypot(fr[2], fr[3]);
+      if (r > maxReach) maxReach = r;
+    }
+    let dTarget = Math.max(0.75, Math.min(maxReach * (spacingRatio || 0.78), maxReach - 0.10));
+
+    const earliestIdx = (tr, tf) => {
+      let best = null;
+      for (let i = 0; i < frames.length; i++) {
+        const fr = frames[i];
+        if (segPointDist2D(fr[0], fr[1], fr[2], fr[3], tr, tf) <= thresh) { best = i; break; }
+      }
+      if (framesL) {
+        const lim = best === null ? framesL.length : best;
+        for (let i = 0; i < lim; i++) {
+          const fr = framesL[i];
+          if (segPointDist2D(fr[0], fr[1], fr[2], fr[3], tr, tf) <= thresh) {
+            if (best === null || i < best) best = i;
+            break;
+          }
+        }
+      }
+      return best;
+    };
+
+    let sIdx = earliestIdx(0, dTarget);
+    if (sIdx === null) {
+      dTarget = Math.max(0.60, maxReach * 0.62);
+      sIdx = earliestIdx(0, dTarget);
+    }
+    if (sIdx === null) {
+      dTarget = Math.max(0.50, maxReach * 0.48);
+      sIdx = earliestIdx(0, dTarget);
+    }
+
+    let bestIdx = sIdx;
+    let bestTheta = 0;
+    let candMissIdx = null;
+    let candMissTheta = 0;
+    if (sIdx !== null) {
+      let straightDist = segPointDist2D(frames[sIdx][0], frames[sIdx][1], frames[sIdx][2], frames[sIdx][3], 0, dTarget);
+      if (framesL && sIdx < framesL.length) {
+        straightDist = Math.min(straightDist, segPointDist2D(framesL[sIdx][0], framesL[sIdx][1], framesL[sIdx][2], framesL[sIdx][3], 0, dTarget));
+      }
+      let bestCost = [sIdx, 0, straightDist];
+      for (let th = -120; th <= 120; th += 2) {
+        const rad = (th * Math.PI) / 180;
+        const trp = dTarget * Math.sin(rad);
+        const tfp = dTarget * Math.cos(rad);
+        const hi = earliestIdx(trp, tfp);
+        if (hi !== null) {
+          const fr = frames[hi];
+          let dSeg = segPointDist2D(fr[0], fr[1], fr[2], fr[3], trp, tfp);
+          if (framesL && hi < framesL.length) {
+            const frl = framesL[hi];
+            dSeg = Math.min(dSeg, segPointDist2D(frl[0], frl[1], frl[2], frl[3], trp, tfp));
+          }
+          const absTh = Math.abs(th);
+          let better = false;
+          if (hi < bestCost[0]) {
+            better = true;
+          } else if (hi === bestCost[0]) {
+            const curSolid = dSeg <= thresh - solidMargin;
+            const bestSolid = bestCost[2] <= thresh - solidMargin;
+            if (curSolid && !bestSolid) {
+              better = true;
+            } else if (curSolid && bestSolid) {
+              better = absTh < bestCost[1] || (absTh === bestCost[1] && dSeg < bestCost[2]);
+            } else if (!curSolid && !bestSolid) {
+              better = dSeg < bestCost[2] - 1e-4 || (Math.abs(dSeg - bestCost[2]) <= 1e-4 && absTh < bestCost[1]);
+            }
+          }
+          if (better) {
+            bestCost = [hi, absTh, dSeg];
+            bestIdx = hi;
+            bestTheta = th;
+          }
+        }
+      }
+    } else {
+      let bestCost = null;
+      for (let th = -120; th <= 120; th += 2) {
+        if (Math.abs(th) < 6) continue;
+        const rad = (th * Math.PI) / 180;
+        const trp = dTarget * Math.sin(rad);
+        const tfp = dTarget * Math.cos(rad);
+        const hi = earliestIdx(trp, tfp);
+        if (hi !== null) {
+          const fr = frames[hi];
+          let dSeg = segPointDist2D(fr[0], fr[1], fr[2], fr[3], trp, tfp);
+          if (framesL && hi < framesL.length) {
+            const frl = framesL[hi];
+            dSeg = Math.min(dSeg, segPointDist2D(frl[0], frl[1], frl[2], frl[3], trp, tfp));
+          }
+          const absTh = Math.abs(th);
+          let better = false;
+          if (!bestCost || hi < bestCost[0]) {
+            better = true;
+          } else if (hi === bestCost[0]) {
+            const curSolid = dSeg <= thresh - solidMargin;
+            const bestSolid = bestCost[2] <= thresh - solidMargin;
+            if (curSolid && !bestSolid) better = true;
+            else if (curSolid && bestSolid) better = absTh < bestCost[1] || (absTh === bestCost[1] && dSeg < bestCost[2]);
+            else if (!curSolid && !bestSolid) better = dSeg < bestCost[2] - 1e-4 || (Math.abs(dSeg - bestCost[2]) <= 1e-4 && absTh < bestCost[1]);
+          }
+          if (better) {
+            bestCost = [hi, absTh, dSeg];
+            candMissIdx = hi;
+            candMissTheta = th;
+          }
+        }
+      }
+    }
+
+    const missRecoveryAvailable = Boolean(!move.bulletOnly && sIdx === null && candMissIdx !== null && Math.abs(candMissTheta) >= 6);
+    const missRecoveryF = missRecoveryAvailable ? (move.startupF || 0) + candMissIdx : null;
+    const missRecoveryDeg = missRecoveryAvailable ? Math.abs(candMissTheta) : 0;
+    const missRecoveryDir = missRecoveryAvailable ? (candMissTheta > 0 ? "Left" : "Right") : "Straight";
+    let framesSaved = 0;
+    let missRecovery = false;
+    let turnDir = "Straight";
+    let turnDeg = 0;
+    let straightHitF = move.startupF || 0;
+    let bestHitF = straightHitF;
+    if (move.bulletOnly) {
+      framesSaved = 0;
+      bestIdx = 0;
+      bestTheta = 0;
+    } else if (sIdx !== null && bestIdx !== null) {
+      framesSaved = Math.max(0, sIdx - bestIdx);
+      straightHitF = (move.startupF || 0) + sIdx;
+      bestHitF = (move.startupF || 0) + bestIdx;
+      if (framesSaved >= 1 && Math.abs(bestTheta) >= 8) {
+        turnDir = bestTheta > 0 ? "Left" : "Right";
+        turnDeg = Math.abs(bestTheta);
+      } else {
+        framesSaved = 0;
+        bestIdx = sIdx;
+        bestTheta = 0;
+        bestHitF = straightHitF;
+      }
+    } else if (missRecoveryAvailable && sweepState.turnRule === "connect") {
+      missRecovery = true;
+      straightHitF = null;
+      bestIdx = candMissIdx;
+      bestTheta = candMissTheta;
+      bestHitF = missRecoveryF;
+      turnDir = missRecoveryDir;
+      turnDeg = missRecoveryDeg;
+    } else {
+      framesSaved = 0;
+      bestIdx = 0;
+      bestTheta = 0;
+    }
+
+    return {
+      frames,
+      framesL,
+      dTarget,
+      maxReach,
+      sIdx,
+      bestIdx,
+      bestTheta,
+      framesSaved,
+      missRecovery,
+      missRecoveryAvailable,
+      missRecoveryF,
+      missRecoveryDeg,
+      missRecoveryDir,
+      msSaved: Math.round((framesSaved * 1000) / 60),
+      turnDir,
+      turnDeg,
+      straightHitF,
+      bestHitF,
+    };
+  }
+
+  async function ensureSweepsLoaded() {
+    if (sweepState.loaded) return sweepState.data;
+    if (sweepState._loadPromise) return await sweepState._loadPromise;
+    sweepState.loading = true;
+    sweepState.loadError = "";
+    sweepState._loadPromise = (async () => {
+      try {
+        if (!(window.pywebview && window.pywebview.api && window.pywebview.api.get_moveset_sweeps)) {
+          sweepState.loadError = "Backend API missing get_moveset_sweeps() — close the older EXE and launch the rebuilt ERR_AR_Calculator_ER_UI.exe (or run python err_ar_calculator.py).";
+          sweepState.data = { movesets: {}, weapons: {} };
+        } else {
+          const res = await window.pywebview.api.get_moveset_sweeps();
+          const wepCount = res && typeof res === "object" && res.weapons ? Object.keys(res.weapons).length : 0;
+          if (!res || typeof res !== "object" || res.error || !wepCount) {
+            sweepState.loadError = (res && res.error)
+              ? String(res.error)
+              : "Moveset sweep data is missing or empty (err_moveset_sweeps.json.gz).";
+            sweepState.data = { movesets: {}, weapons: {} };
+          } else {
+            sweepState.data = res;
+            sweepState.loaded = true;
+            if (sweepState.renderer3d && typeof sweepState.renderer3d.setVfxMeta === "function") {
+              sweepState.renderer3d.setVfxMeta(res.vfxMeta || {});
+            }
+          }
+        }
+      } catch (err) {
+        sweepState.loadError = String(err || "Failed to load moveset kinematics.");
+        sweepState.data = { movesets: {}, weapons: {} };
+      } finally {
+        sweepState.loading = false;
+        sweepState._loadPromise = null;
+      }
+      populateSweepClassFilter();
+      return sweepState.data;
+    })();
+    return await sweepState._loadPromise;
+  }
+
+  function populateSweepClassFilter() {
+    const sel = $("sweepClassSel");
+    if (!sel || !sweepState.data) return;
+    const weps = Object.values(sweepState.data.weapons || {});
+    const classes = Array.from(new Set(weps.map((w) => w.wt).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    const cur = sweepState.wt || "all";
+    sel.innerHTML = `<option value="all">All Classes (${classes.length})</option>` +
+      classes.map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join("");
+    sel.value = classes.includes(cur) ? cur : "all";
+  }
+
+  function getEquippedBaseSweepIds() {
+    const set = new Set();
+    const slots = state.equippedSlots || {};
+    for (const k of ["rh", "lh"]) {
+      for (const s of (slots[k] || [])) {
+        if (s && s.weaponId) set.add(String(Math.floor(Number(s.weaponId) / 10000) * 10000));
+      }
+    }
+    return set;
+  }
+
+  function getSweepWeaponIconUri(wObj) {
+    if (!wObj || !state.erUiIcons || !state.erUiIcons.icons) return "";
+    const direct = getItemIconUri("wep", wObj);
+    if (direct) return direct;
+    const bidNum = Math.floor(Number(wObj.bid || wObj.baseId || wObj.id || 0) / 10000) * 10000;
+    if (bidNum > 0) {
+      const iid = state.erUiIcons.wep && state.erUiIcons.wep[String(bidNum)];
+      if (iid && state.erUiIcons.icons[String(iid)]) return state.erUiIcons.icons[String(iid)];
+    }
+    return "";
+  }
+
+  function getSweepAowIconUri(aow) {
+    if (!aow) return "";
+    const icons = state.erUiIcons && state.erUiIcons.icons;
+    if (icons && aow.iconId && icons[String(aow.iconId)]) {
+      return icons[String(aow.iconId)];
+    }
+    const weps = (sweepState.data && sweepState.data.weapons) || {};
+    if (Array.isArray(aow.allowedBids) && aow.allowedBids.length) {
+      const b0 = String(aow.allowedBids[0]);
+      return getSweepWeaponIconUri(weps[b0] || { bid: b0 });
+    }
+    return "";
+  }
+
+  function getCompatibleWeaponsForAow(aow) {
+    if (!aow || !sweepState.data) return [];
+    const weps = sweepState.data.weapons || {};
+    const wtSet = new Set((aow.allowedWtIds || []).map((x) => Number(x)));
+    const bidSet = new Set((aow.allowedBids || []).map((x) => String(x)));
+    const out = [];
+    for (const [bid, w] of Object.entries(weps)) {
+      if (aow.kind === "unique") {
+        if (bidSet.has(bid)) out.push([bid, w]);
+      } else if (bidSet.has(bid) || (w.wtId !== undefined && wtSet.has(Number(w.wtId)))) {
+        out.push([bid, w]);
+      }
+    }
+    out.sort((a, b) => a[1].name.localeCompare(b[1].name));
+    return out;
+  }
+
+  function getSelectedSweepAow() {
+    if (!sweepState.data) return null;
+    const aows = sweepState.data.ashesOfWar || {};
+    if (sweepState.selectedAowId && aows[sweepState.selectedAowId]) {
+      return aows[sweepState.selectedAowId];
+    }
+    const first = aows["114"] ? "114" : Object.keys(aows)[0];
+    if (first) sweepState.selectedAowId = first;
+    return first ? aows[first] : null;
+  }
+
+  function sweepSfxEventName(sType, sId) {
+    const idStr = String(Number(sId) || 0).padStart(9, "0");
+    return Number(sType) === 5 ? `Play_s${idStr}` : `Play_c${idStr}`;
+  }
+
+  function collectSweepAudioEvents(ms, mv, chainAids = null, wep = null) {
+    const evs = new Set();
+    const wepMtrl = wep && wep.atkMtrl !== undefined ? wep.atkMtrl : 0;
+    const addBulletSfx = (b) => {
+      if (!b) return;
+      if ((b.sfxB || 0) > 0) evs.add(sweepSfxEventName(5, b.sfxB));
+      if ((b.sfxH || 0) > 0) evs.add(sweepSfxEventName(5, b.sfxH));
+      if (b.hitChild) addBulletSfx(b.hitChild);
+    };
+    const addMove = (m) => {
+      if (!m) return;
+      if (Array.isArray(m.sfx)) {
+        for (const item of m.sfx) {
+          if (Array.isArray(item) && item.length >= 3) {
+            const sType = Number(item[1] || 1);
+            const sid = Number(item[2] || 0);
+            if (sid > 0) evs.add(sweepSfxEventName(sType, sid));
+          }
+        }
+      }
+      if (Array.isArray(m.bullets)) {
+        m.bullets.forEach(addBulletSfx);
+      }
+      if (window.ErrSweepsAudio?.resolveHitEventName) {
+        evs.add(window.ErrSweepsAudio.resolveHitEventName(m.atkType, m.atkMtrl, wepMtrl, m.dmgLv, m.atkAttr));
+      }
+    };
+    addMove(mv);
+    if (ms && Array.isArray(ms.moves) && Array.isArray(chainAids)) {
+      for (const aid of chainAids) {
+        addMove(ms.moves.find((x) => x.aid === aid));
+      }
+    }
+    return Array.from(evs);
+  }
+
+  const SWEEP_COMBO_GROUPS = [
+    [30000, 30010, 30020, 30030], // 1H R1 #1..#4
+    [30500, 30510],               // 1H R2 #1..#2
+    [30505, 30515],               // 1H Charged R2 #1..#2
+    [32000, 32010, 32020, 32030], // 2H R1 #1..#4
+    [32500, 32510],               // 2H R2 #1..#2
+    [32505, 32515],               // 2H Charged R2 #1..#2
+    [34000, 34010, 34020],        // Dual L1 #1..#3
+    [40000, 40010, 40020, 40030], // Ash of War / Skill L2 #1..#4
+    [40200, 40210, 40220],        // Skill Alt #1..#3
+    [40300, 40310, 40320],        // Skill Sequence #1..#3
+    [46000, 46010, 46020],        // Unique Skill Follow-ups
+    [40050, 40060],               // Stance L2 -> R1
+    [40050, 40070],               // Stance L2 -> R2
+  ];
+
+  const SWEEP_COMBO_OPENERS = {
+    30200: [30010, 30020, 30030],
+    30300: [30010, 30020, 30030],
+    30400: [30010, 30020, 30030],
+    31070: [30010, 30020, 30030],
+    30210: [30510],
+    31270: [30510],
+    32200: [32010, 32020, 32030],
+    32300: [32010, 32020, 32030],
+    32400: [32010, 32020, 32030],
+    33070: [32010, 32020, 32030],
+    32210: [32510],
+    33270: [32510],
+    34200: [34010, 34020],
+    34300: [34010, 34020],
+    34400: [34010, 34020],
+    34570: [34010, 34020],
+  };
+
+  function resolveSweepComboChain(ms, startAid) {
+    if (!ms || !Array.isArray(ms.moves) || !ms.moves.length) {
+      return { aids: [], pos: 0 };
+    }
+    const present = new Set(ms.moves.map((m) => m.aid));
+    const aid = Number(startAid);
+    for (const grp of SWEEP_COMBO_GROUPS) {
+      if (grp.includes(aid)) {
+        const aids = grp.filter((id) => present.has(id));
+        const pos = Math.max(0, aids.indexOf(aid));
+        return { aids: aids.length ? aids : [aid], pos };
+      }
+    }
+    if (SWEEP_COMBO_OPENERS[aid]) {
+      const followups = SWEEP_COMBO_OPENERS[aid].filter((id) => present.has(id));
+      const aids = present.has(aid) ? [aid].concat(followups) : followups;
+      return { aids: aids.length ? aids : [aid], pos: 0 };
+    }
+    return { aids: present.has(aid) ? [aid] : [], pos: 0 };
+  }
+
+  function prefetchSweepChainAnims(ms, aids) {
+    if (!ms || !Array.isArray(ms.moves) || !Array.isArray(aids)) return;
+    if (window.pywebview?.api?.get_sweep_anim_3d) {
+      for (const aid of aids) {
+        const m = ms.moves.find((x) => x.aid === aid);
+        if (m && m.hkx && !sweepState.animCache[m.hkx]) {
+          const hkx = m.hkx;
+          window.pywebview.api.get_sweep_anim_3d(hkx).then((res) => {
+            if (res && res.ok) sweepState.animCache[hkx] = res;
+          }).catch(() => {});
+        }
+      }
+    }
+    if (window.ErrSweepsAudio?.preloadEvents) {
+      window.ErrSweepsAudio.preloadEvents(collectSweepAudioEvents(ms, null, aids, getSelectedSweepWeapon()));
+    }
+  }
+
+  function syncSweepChainState() {
+    const { ms, mv } = getSelectedSweepMove();
+    let res = { aids: [], pos: 0 };
+    if (ms && mv) {
+      const present = new Set((ms.moves || []).map((m) => m.aid));
+      if (
+        sweepState.chainMode &&
+        sweepState.chainAids.length > 1 &&
+        sweepState.chainAids.includes(mv.aid) &&
+        sweepState.chainAids.every((id) => present.has(id))
+      ) {
+        res = { aids: sweepState.chainAids.slice(), pos: sweepState.chainAids.indexOf(mv.aid) };
+      } else {
+        res = resolveSweepComboChain(ms, mv.aid);
+      }
+    }
+    sweepState.chainAids = res.aids;
+    sweepState.chainPos = res.pos;
+    const canChain = res.aids.length > 1;
+    const btn = $("sweepChainBtn");
+    if (btn) {
+      btn.disabled = !canChain;
+      btn.classList.toggle("active", Boolean(sweepState.chainMode && canChain));
+      if (sweepState.chainMode && canChain) {
+        btn.textContent = `Chain ${res.pos + 1}/${res.aids.length}`;
+      } else if (canChain) {
+        btn.textContent = `Chain (${res.aids.length})`;
+      } else {
+        btn.textContent = "Chain";
+      }
+    }
+    if (sweepState.chainMode && canChain && ms) {
+      prefetchSweepChainAnims(ms, res.aids);
+    }
+    return res;
+  }
+
+  function highlightActiveSweepMoveRow(aid, scrollIntoView = false) {
+    const body = $("sweepMovesBody");
+    if (!body) return;
+    let activeRow = null;
+    body.querySelectorAll("tr.sweep-mv-row").forEach((tr) => {
+      const isAct = Number(tr.dataset.aid) === Number(aid);
+      tr.classList.toggle("active", isAct);
+      if (isAct) activeRow = tr;
+    });
+    if (scrollIntoView && activeRow && typeof activeRow.scrollIntoView === "function") {
+      activeRow.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function stopSweepPlayback() {
+    sweepState.playing = false;
+    sweepState._prevAudioF = -1;
+    if (sweepState.rafId) {
+      cancelAnimationFrame(sweepState.rafId);
+      sweepState.rafId = 0;
+    }
+    window.ErrSweepsAudio?.stopAll?.();
+    if ($("sweepFramePlayBtn")) $("sweepFramePlayBtn").textContent = "Play";
+  }
+
+  function getActiveArmorIdsArray() {
+    const a = state.armorIds || [null, null, null, null];
+    return [0, 1, 2, 3].map((i) => (a[i] != null && Number(a[i]) > 0 ? Number(a[i]) : null));
+  }
+
+  function getSweepTurnInfo(evalRes) {
+    const is3d = sweepState.viewMode === "3d";
+    const da3d = (is3d && sweepState.renderer3d && typeof sweepState.renderer3d.getDeadAngle3d === "function")
+      ? sweepState.renderer3d.getDeadAngle3d()
+      : null;
+    if (is3d && da3d) {
+      return {
+        is3d: true,
+        framesSaved: da3d.framesSaved || 0,
+        missRecovery: Boolean(da3d.missRecovery),
+        missRecoveryAvailable: Boolean(da3d.missRecoveryAvailable),
+        missRecoveryF: da3d.missRecoveryF ?? null,
+        missRecoveryDeg: da3d.missRecoveryDeg || 0,
+        missRecoveryDir: da3d.missRecoveryDir || "Straight",
+        straightHitF: da3d.straightHitF ?? null,
+        bestHitF: da3d.bestHitF ?? null,
+        turnDir: da3d.turnDir || "Straight",
+        turnDeg: da3d.turnDeg || 0,
+        bestTheta: da3d.bestTheta || 0,
+      };
+    }
+    return {
+      is3d: false,
+      framesSaved: (evalRes && evalRes.framesSaved) || 0,
+      missRecovery: Boolean(evalRes && evalRes.missRecovery),
+      missRecoveryAvailable: Boolean(evalRes && evalRes.missRecoveryAvailable),
+      missRecoveryF: evalRes ? (evalRes.missRecoveryF ?? null) : null,
+      missRecoveryDeg: (evalRes && evalRes.missRecoveryDeg) || 0,
+      missRecoveryDir: (evalRes && evalRes.missRecoveryDir) || "Straight",
+      straightHitF: evalRes ? evalRes.straightHitF : null,
+      bestHitF: evalRes ? evalRes.bestHitF : null,
+      turnDir: (evalRes && evalRes.turnDir) || "Straight",
+      turnDeg: (evalRes && evalRes.turnDeg) || 0,
+      bestTheta: (evalRes && evalRes.bestTheta) || 0,
+    };
+  }
+
+  function updateSweepVerdictBanner(mv, evalRes) {
+    const vb = $("sweepVerdictBanner");
+    if (!vb || !mv || !evalRes) return;
+    const ti = getSweepTurnInfo(evalRes);
+    vb.classList.toggle("boost", ti.framesSaved > 0 || ti.missRecovery);
+    if (mv.bulletOnly) {
+      const bCnt = Array.isArray(mv.bullets) ? mv.bullets.length : 1;
+      const sf = mv.bullets?.[0]?.spawnF ?? mv.startupF ?? 0;
+      vb.innerHTML = `<b>PROJECTILE SKILL</b> &mdash; Fires <b>${bCnt}</b> bullet emitter(s) at <b>f${sf}</b> (${Math.round((sf * 1000) / 60)}ms) &middot; Toggle <b>Active Hitbox</b> &amp; <b>Skill / Bullet VFX</b> below.`;
+      return;
+    }
+    if (ti.framesSaved > 0) {
+      const msSaved = Math.round((ti.framesSaved * 1000) / 60);
+      const lockGap = Math.max(0, (mv.startupF || 0) - (mv.turnLockF || 0));
+      const aimNote = (mv.turnLockF || 0) <= 5
+        ? "Rotate before pressing attack (locks immediately)"
+        : `Steer before lock cutoff f${mv.turnLockF} (${lockGap}f before active f${mv.startupF})`;
+      vb.innerHTML = `<span class="sweep-turn-tag faster" title="Connects earlier than straight (shown in Faster Hits Only &amp; Faster + Miss-Recovery)">FASTER HIT</span><b>TURN ${ti.turnDeg}&deg; ${ti.turnDir.toUpperCase()}</b> &mdash; Hits <b>${ti.framesSaved}f (${msSaved}ms) earlier</b> (f${ti.bestHitF} vs f${ti.straightHitF} straight) &middot; ${aimNote}`;
+    } else if (ti.missRecovery) {
+      const lockGap = Math.max(0, (mv.startupF || 0) - (mv.turnLockF || 0));
+      const aimNote = (mv.turnLockF || 0) <= 5
+        ? "Rotate before pressing attack"
+        : `Steer before lock cutoff f${mv.turnLockF} (${lockGap}f before active f${mv.startupF})`;
+      vb.innerHTML = `<span class="sweep-turn-tag connect" title="Straight misses at this spacing; turning makes the attack connect (Faster + Miss-Recovery mode)">MISS-RECOVERY</span><b>TURN ${ti.turnDeg}&deg; ${ti.turnDir.toUpperCase()}</b> &mdash; <b>Connects at f${ti.bestHitF}</b> (Straight misses at ${evalRes.dTarget.toFixed(2)}m spacing) &middot; ${aimNote}`;
+    } else if (ti.missRecoveryAvailable) {
+      vb.innerHTML = `<span class="sweep-turn-tag miss-avail" title="A Miss-Recovery turn exists at this spacing; switch Turn to Faster + Miss-Recovery to view it">MISS-RECOVERY HIDDEN</span><b>KEEP STRAIGHT (0&deg;)</b> &mdash; Out of reach / straight misses at ${evalRes.dTarget.toFixed(2)}m spacing &middot; Switch <b>Turn</b> to <b>Faster + Miss-Recovery</b> to view recovery turn (${ti.missRecoveryDir} ${ti.missRecoveryDeg}&deg; at f${ti.missRecoveryF}).`;
+    } else {
+      vb.innerHTML = `<b>KEEP STRAIGHT (0&deg;)</b> &mdash; ${ti.straightHitF === null ? `Out of reach / straight misses at ${evalRes.dTarget.toFixed(2)}m spacing` : `Forward attack (${mv.sweepDir}); turning does not connect earlier at ${evalRes.dTarget.toFixed(2)}m spacing`}.`;
+    }
+  }
+
+  function syncSweepViewVisibility() {
+    const is3d = sweepState.viewMode === "3d";
+    const isAow = sweepState.mode === "aow";
+    $("sweepModeWeaponsBtn")?.classList.toggle("active", sweepState.mode === "weapons");
+    $("sweepModeAowBtn")?.classList.toggle("active", isAow);
+    $("sweepModeLeaderBtn")?.classList.toggle("active", sweepState.mode === "leader");
+    $("sweepClassSel")?.classList.toggle("hidden", isAow);
+    $("sweepAowKindSel")?.classList.toggle("hidden", !isAow);
+    $("sweepAowBar")?.classList.toggle("hidden", !isAow);
+    $("sweepGripPills")?.classList.toggle("hidden", isAow);
+    $("sweep3dWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepSvg")?.classList.toggle("hidden", is3d);
+    $("sweepQualityGroup")?.classList.toggle("hidden", !is3d);
+    $("sweepCamBtns")?.classList.toggle("hidden", !is3d);
+    $("sweepHitboxToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepBulletVfxToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepTrailToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepEnemyToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepSoundToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepVolumeWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepVolumeWrap")?.classList.toggle("muted", !sweepState.soundEnabled);
+    $("sweepAutoplayToggleWrap")?.classList.toggle("hidden", !is3d);
+    $("sweepSpeedSel")?.classList.toggle("hidden", !is3d);
+    if ($("sweepTurnRuleSel")) $("sweepTurnRuleSel").value = sweepState.turnRule || "faster";
+    if ($("sweepSpeedSel")) $("sweepSpeedSel").value = String(sweepState.speed || 1.0);
+    if ($("sweepBulletVfxToggleCb")) $("sweepBulletVfxToggleCb").checked = Boolean(sweepState.showBulletVfx);
+    if ($("sweepSoundToggleCb")) $("sweepSoundToggleCb").checked = Boolean(sweepState.soundEnabled);
+    if ($("sweepAutoplayToggleCb")) $("sweepAutoplayToggleCb").checked = Boolean(sweepState.autoplay);
+    const curAowGrip = sweepState.aowGrip === "1H" ? "1H" : "2H";
+    $("sweepAowGripGroup")?.querySelectorAll("[data-aow-grip]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.aowGrip === curAowGrip);
+    });
+    const volPct = Math.round(Math.max(0, Math.min(1, sweepState.soundVolume ?? 0.50)) * 100);
+    if ($("sweepVolumeRng")) {
+      $("sweepVolumeRng").value = String(volPct);
+      $("sweepVolumeRng").disabled = !sweepState.soundEnabled;
+    }
+    if ($("sweepVolumeVal")) $("sweepVolumeVal").textContent = `${volPct}%`;
+    $("sweepViewModeTabs")?.querySelectorAll("[data-sv]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sv === sweepState.viewMode);
+    });
+    $("sweepQualityGroup")?.querySelectorAll("[data-sq]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sq === sweepState.quality);
+    });
+    const { mv, evalRes } = getSelectedSweepMove();
+    const ti = getSweepTurnInfo(evalRes);
+    const stMode = is3d
+      ? (sweepState.turnMode || (sweepState.previewTurn ? "turn" : "straight"))
+      : (sweepState.turnMode !== "straight" ? "turn" : "straight");
+    $("sweepTurnPreviewGroup")?.querySelectorAll("[data-st]").forEach((b) => {
+      if (b.dataset.st === "preturn") b.classList.toggle("hidden", !is3d);
+      b.classList.toggle("active", b.dataset.st === stMode);
+      const angTxt = (ti.framesSaved > 0 || ti.missRecovery) ? ` (${ti.turnDir[0]} ${ti.turnDeg}°)` : "";
+      if (b.dataset.st === "turn") {
+        b.textContent = is3d ? `Startup Turn${angTxt}` : `View Turn${angTxt}`;
+      } else if (b.dataset.st === "preturn") {
+        b.textContent = `Pre-Turned${angTxt}`;
+      }
+    });
+    updateSweepVerdictBanner(mv, evalRes);
+  }
+
+  function ensureSweep3dRenderer() {
+    if (sweepState.renderer3d) return sweepState.renderer3d;
+    const canvas = $("sweep3dCanvas");
+    if (!canvas || !window.ErrSweeps3D) return null;
+    const r = window.ErrSweeps3D.create(canvas);
+    if (!r.init()) {
+      sweepState.viewMode = "2d";
+      syncSweepViewVisibility();
+      return null;
+    }
+    if (sweepState.data && sweepState.data.vfxMeta && typeof r.setVfxMeta === "function") {
+      r.setVfxMeta(sweepState.data.vfxMeta);
+    }
+    sweepState.renderer3d = r;
+    return r;
+  }
+
+  async function ensureSweepSkeleton3d() {
+    if (sweepState.skeleton3d) return sweepState.skeleton3d;
+    if (sweepState._skelPromise) return await sweepState._skelPromise;
+    sweepState._skelPromise = (async () => {
+      try {
+        if (window.pywebview?.api?.get_sweep_skeleton_3d) {
+          const sk = await window.pywebview.api.get_sweep_skeleton_3d();
+          if (sk && sk.ok) {
+            sweepState.skeleton3d = sk;
+            const r = ensureSweep3dRenderer();
+            if (r) r.setSkeleton(sk);
+          }
+        }
+      } catch (_) {}
+      sweepState._skelPromise = null;
+      return sweepState.skeleton3d;
+    })();
+    return await sweepState._skelPromise;
+  }
+
+  function updateSweepTimelineReadout() {
+    const { wep, ms, mv, evalRes } = getSelectedSweepMove();
+    if (!wep || !ms || !mv) return;
+    const is3d = sweepState.viewMode === "3d";
+    const hStart = mv.hitStart !== undefined ? mv.hitStart : (mv.startupF || 0);
+    const hEnd = mv.hitEnd !== undefined ? mv.hitEnd : (hStart + Math.max(0, (mv.activeF || 1) - 1));
+    const maxF = is3d
+      ? Math.max(0, (mv.totalF || (hEnd + 20)) - 1)
+      : Math.max(0, ((evalRes && evalRes.frames.length) || 1) - 1);
+    const dispF = Math.max(0, Math.min(maxF, Math.floor(sweepState.frameIdx)));
+    if (!sweepState.playing) sweepState.frameIdx = dispF;
+
+    const rng = $("sweepFrameRng");
+    if (rng) {
+      rng.max = String(maxF);
+      rng.value = String(dispF);
+    }
+    const bar = $("sweepActiveWinBar");
+    if (bar) {
+      if (is3d && maxF > 0) {
+        const lPct = Math.max(0, Math.min(100, (hStart / maxF) * 100));
+        const rPct = Math.max(lPct, Math.min(100, (hEnd / maxF) * 100));
+        bar.style.left = `${lPct.toFixed(1)}%`;
+        bar.style.width = `${Math.max(1.5, rPct - lPct).toFixed(1)}%`;
+      } else {
+        bar.style.left = "0%";
+        bar.style.width = "100%";
+      }
+    }
+    const turnBar = $("sweepTurnWinBar");
+    const hitState3d = (is3d && sweepState.renderer3d) ? sweepState.renderer3d.getHitReactionState() : null;
+    const ti = getSweepTurnInfo(evalRes);
+    const turnStartF = hitState3d && hitState3d.turnStartF !== undefined ? hitState3d.turnStartF : 0;
+    const turnEndF = hitState3d && hitState3d.turnEndF !== undefined
+      ? hitState3d.turnEndF
+      : ((Number(mv.turnLockF || 0) > 0 && hStart > 0) ? Math.min(Number(mv.turnLockF), hStart) : Number(mv.turnLockF || 0));
+    if (turnBar) {
+      if (is3d && maxF > 0 && ti.framesSaved > 0 && turnEndF > turnStartF) {
+        const tlPct = Math.max(0, Math.min(100, (turnStartF / maxF) * 100));
+        const trPct = Math.max(tlPct, Math.min(100, (turnEndF / maxF) * 100));
+        turnBar.style.left = `${tlPct.toFixed(1)}%`;
+        turnBar.style.width = `${Math.max(2.0, trPct - tlPct).toFixed(1)}%`;
+        turnBar.style.opacity = sweepState.turnMode === "turn" ? "0.95" : "0.42";
+      } else {
+        turnBar.style.width = "0%";
+      }
+    }
+
+    const absF = is3d ? Math.round(sweepState.frameIdx) : ((mv.startupF || 0) + Math.round(sweepState.frameIdx));
+    const msTime = Math.round((absF * 1000) / 60);
+    const phasePill = $("sweep3dPhaseBadge");
+    let phaseTxt = "WINDUP";
+    let phaseActive = false;
+    let phaseTurning = false;
+    if (absF >= hStart && absF <= hEnd) {
+      phaseTxt = "ACTIVE HITBOX";
+      phaseActive = true;
+    } else if (absF > hEnd) {
+      phaseTxt = "RECOVERY";
+    } else if (is3d && sweepState.turnMode === "preturn" && ti.framesSaved > 0) {
+      phaseTxt = `PRE-TURNED (${ti.turnDeg}° ${ti.turnDir[0]})`;
+      phaseTurning = true;
+    } else if (is3d && sweepState.turnMode === "turn" && ti.framesSaved > 0) {
+      const curYaw = hitState3d ? Math.abs(hitState3d.curYawDeg) : 0;
+      if (absF < turnStartF) {
+        phaseTxt = "WINDUP (0°)";
+      } else if (absF < turnEndF) {
+        phaseTxt = `TURNING (${curYaw}°/${ti.turnDeg}° ${ti.turnDir[0]})`;
+        phaseTurning = true;
+      } else {
+        phaseTxt = `LOCKED (${ti.turnDeg}° ${ti.turnDir[0]})`;
+      }
+    }
+    const chainInfo = syncSweepChainState();
+    const chainPfx = (sweepState.chainMode && chainInfo.aids.length > 1)
+      ? `CHAIN ${chainInfo.pos + 1}/${chainInfo.aids.length} · `
+      : "";
+    if (phasePill) {
+      phasePill.textContent = `${chainPfx}${phaseTxt} · f${absF}`;
+      phasePill.classList.toggle("active", phaseActive);
+      phasePill.classList.toggle("turning", phaseTurning);
+    }
+
+    const stunPill = $("sweep3dStunBadge");
+    if (stunPill) {
+      const dmgLv = mv.dmgLv !== undefined ? mv.dmgLv : 1;
+      const dlMeta = DMG_LEVEL_META[dmgLv] || DMG_LEVEL_META[1];
+      const hitState = (is3d && sweepState.renderer3d) ? sweepState.renderer3d.getHitReactionState() : null;
+      if (!sweepState.showEnemy) {
+        stunPill.textContent = "";
+        stunPill.className = "sweep-stun-pill hidden";
+      } else if (hitState && hitState.firstHitF !== null) {
+        stunPill.classList.remove("hidden", "whiff");
+        if (hitState.isHitNow) {
+          stunPill.classList.add("hit");
+          stunPill.textContent = `STUNNED (+${Math.round(hitState.elapsedF)}f) · ${dlMeta.name} (Lv.${dmgLv})`;
+        } else {
+          stunPill.classList.remove("hit");
+          const pTxt = mv.poise > 0 ? ` · Poise ${mv.poise}` : "";
+          stunPill.textContent = `Impact f${hitState.firstHitF} · ${dlMeta.short}${pTxt}`;
+        }
+      } else if (is3d && sweepState.renderer3d) {
+        stunPill.className = "sweep-stun-pill whiff";
+        stunPill.textContent = `WHIFF (No Hit) · ${dlMeta.short}`;
+      } else {
+        stunPill.className = "sweep-stun-pill";
+        stunPill.textContent = `${dlMeta.short}${mv.poise > 0 ? ` · Poise ${mv.poise}` : ""}`;
+      }
+    }
+
+    const frames = (evalRes && evalRes.frames) || [];
+    const actIdx = Math.max(0, Math.min(frames.length - 1, absF - (mv.startupF || 0)));
+    const curFr = frames[actIdx];
+    let sideStr = "";
+    if (curFr) {
+      const angDeg = Math.round((Math.atan2(curFr[2], curFr[3]) * 180) / Math.PI);
+      sideStr = angDeg > 2 ? ` · +${angDeg}° R` : (angDeg < -2 ? ` · ${Math.abs(angDeg)}° L` : " · 0°");
+    }
+    if ($("sweepFrameReadout")) {
+      $("sweepFrameReadout").textContent = is3d
+        ? `f${absF}/${maxF} (${msTime}ms)${phaseActive ? sideStr : ""}`
+        : `f${absF} (${msTime}ms)${sideStr}`;
+    }
+  }
+
+  async function syncSweep3dScene(reloadModels = true, scrub = false) {
+    if (sweepState.viewMode !== "3d" || state.activeView !== "sweeps") return;
+    const r = ensureSweep3dRenderer();
+    if (!r) return;
+    await ensureSweepSkeleton3d();
+    const { wep, ms, mv, evalRes } = getSelectedSweepMove();
+    if (!wep || !ms || !mv) return;
+
+    r.setPlaybackContext(sweepState.frameIdx, mv, evalRes, {
+      showHitbox: sweepState.showHitbox,
+      showTrail: sweepState.showTrail,
+      showGhost: sweepState.showGhost,
+      showEnemy: sweepState.showEnemy,
+      showBulletVfx: sweepState.showBulletVfx,
+      turnMode: sweepState.turnMode,
+      turnRule: sweepState.turnRule || "faster",
+      previewTurn: sweepState.turnMode !== "straight",
+      pairedWeapon: Boolean(wep && wep.paired),
+      isAowMode: sweepState.mode === "aow",
+      aowGrip: sweepState.aowGrip || "2H",
+      playing: Boolean(sweepState.playing),
+      scrub: Boolean(scrub),
+    });
+
+    if (mv.hkx && sweepState.lastAnimKey !== mv.hkx) {
+      sweepState.lastAnimKey = mv.hkx;
+      if (sweepState.animCache[mv.hkx]) {
+        r.setAnimationClip(sweepState.animCache[mv.hkx]);
+        r.setPlaybackContext(sweepState.frameIdx, mv, evalRes, {
+          pairedWeapon: Boolean(wep && wep.paired),
+          isAowMode: sweepState.mode === "aow",
+          aowGrip: sweepState.aowGrip || "2H",
+          turnRule: sweepState.turnRule || "faster",
+          showBulletVfx: sweepState.showBulletVfx,
+        });
+        syncSweepViewVisibility();
+        updateSweepTimelineReadout();
+      } else if (window.pywebview?.api?.get_sweep_anim_3d) {
+        const aSeq = ++sweepState._animReqSeq;
+        window.pywebview.api.get_sweep_anim_3d(mv.hkx).then((res) => {
+          if (res && res.ok) sweepState.animCache[mv.hkx] = res;
+          if (aSeq === sweepState._animReqSeq && sweepState.renderer3d) {
+            sweepState.renderer3d.setAnimationClip(res);
+            if (sweepState.playing) {
+              sweepState.frameIdx = 0;
+              sweepState._prevAudioF = -1;
+            }
+            const cur = getSelectedSweepMove();
+            sweepState.renderer3d.setPlaybackContext(sweepState.frameIdx, cur.mv || mv, cur.evalRes || evalRes, {
+              pairedWeapon: Boolean(cur.wep && cur.wep.paired),
+              isAowMode: sweepState.mode === "aow",
+              aowGrip: sweepState.aowGrip || "2H",
+              turnRule: sweepState.turnRule || "faster",
+              showBulletVfx: sweepState.showBulletVfx,
+            });
+            syncSweepViewVisibility();
+            updateSweepTimelineReadout();
+          }
+        }).catch(() => {});
+      }
+    } else if (!scrub) {
+      syncSweepViewVisibility();
+      updateSweepTimelineReadout();
+    }
+
+    const hasMoveBullets = Array.isArray(mv.bullets) && mv.bullets.length > 0;
+    const hasMoveVfx = Array.isArray(mv.vfx) && mv.vfx.length > 0;
+    if (!state._selfTest && (hasMoveBullets || hasMoveVfx) && window.pywebview?.api?.get_sweep_vfx_pack) {
+      const vMeta = (sweepState.data && sweepState.data.vfxMeta) || {};
+      const needM = [];
+      const needT = [];
+      const addVfxId = (sid) => {
+        if (!sid) return;
+        const vm = vMeta[String(sid)];
+        if (!vm) return;
+        if (vm.mesh && !(vm.mesh in sweepState.vfxCache.meshes) && !sweepState._vfxPending.has(`m:${vm.mesh}`)) {
+          sweepState._vfxPending.add(`m:${vm.mesh}`);
+          needM.push(vm.mesh);
+        }
+        const queueTex = (ts) => {
+          if (ts && !(ts in sweepState.vfxCache.textures) && !sweepState._vfxPending.has(`t:${ts}`)) {
+            sweepState._vfxPending.add(`t:${ts}`);
+            needT.push(ts);
+          }
+        };
+        queueTex(vm.tex);
+        if (Array.isArray(vm.layers)) {
+          for (const lay of vm.layers) {
+            if (Array.isArray(lay) && lay[0]) queueTex(lay[0]);
+          }
+        }
+      };
+      const visitB = (b) => {
+        if (!b) return;
+        addVfxId(b.sfxB);
+        addVfxId(b.sfxH);
+        if (b.hitChild) visitB(b.hitChild);
+      };
+      (mv.bullets || []).forEach(visitB);
+      (mv.vfx || []).forEach((v) => {
+        if (Array.isArray(v) && v.length >= 3) addVfxId(v[2]);
+      });
+      if (needM.length || needT.length) {
+        window.pywebview.api.get_sweep_vfx_pack(needM, needT).then((vp) => {
+          for (const ms of needM) {
+            sweepState._vfxPending.delete(`m:${ms}`);
+            sweepState.vfxCache.meshes[ms] = (vp && vp.meshes && vp.meshes[ms]) || null;
+          }
+          for (const ts of needT) {
+            sweepState._vfxPending.delete(`t:${ts}`);
+            sweepState.vfxCache.textures[ts] = (vp && vp.textures && vp.textures[ts]) || null;
+          }
+          if (vp && vp.ok && sweepState.renderer3d && typeof sweepState.renderer3d.addVfxAssets === "function") {
+            sweepState.renderer3d.addVfxAssets(vp);
+          }
+        }).catch(() => {
+          for (const ms of needM) sweepState._vfxPending.delete(`m:${ms}`);
+          for (const ts of needT) sweepState._vfxPending.delete(`t:${ts}`);
+        });
+      }
+    }
+
+    if (!state._selfTest && window.ErrSweepsAudio?.preloadEvents) {
+      window.ErrSweepsAudio.preloadEvents(collectSweepAudioEvents(ms, mv, sweepState.chainAids, wep));
+    }
+
+    const armorIds = getActiveArmorIdsArray();
+    const selBidStr = sweepState.mode === "aow" ? sweepState.aowWeaponBid : sweepState.selectedBid;
+    const wepBid = Number(selBidStr || Math.floor(Number(wep.id || 0) / 10000) * 10000);
+    const mKey = `${armorIds.join(",")}|${wepBid}|${sweepState.quality}`;
+    const formatModelBadge = (md) => {
+      if (!md.hasGameFiles) return "3D Mannequin (no local ER folder)";
+      const qLbl = sweepState.quality === "high" ? "High" : "Low-Poly";
+      const lod = md.stats?.lodLabel || (sweepState.quality === "high" ? "LOD0" : "LOD2");
+      const px = md.stats?.maxTexPx ? ` · ${md.stats.maxTexPx}px` : "";
+      const tris = (md.stats?.triCount || 0).toLocaleString();
+      return `${qLbl} (${lod}${px}) · ${tris} tris`;
+    };
+    if (reloadModels && sweepState.lastModelKey !== mKey) {
+      sweepState.lastModelKey = mKey;
+      const badge = $("sweep3dModelBadge");
+      if (sweepState.modelsCache[mKey]) {
+        const md = sweepState.modelsCache[mKey];
+        r.setModels(md.characterParts, md.weaponPart, md.enemyParts, md.weaponExtraParts, md.textures);
+        updateSweepTimelineReadout();
+        if (badge) badge.textContent = formatModelBadge(md);
+      } else if (window.pywebview?.api?.get_sweep_models_3d) {
+        if (badge) badge.textContent = `Loading ${sweepState.quality === "high" ? "High-Quality" : "Low-Poly"} ER models...`;
+        const mSeq = ++sweepState._modelReqSeq;
+        window.pywebview.api.get_sweep_models_3d(armorIds, wepBid, sweepState.quality).then((md) => {
+          if (md && md.ok) sweepState.modelsCache[mKey] = md;
+          if (mSeq === sweepState._modelReqSeq && sweepState.renderer3d && md && md.ok) {
+            sweepState.renderer3d.setModels(md.characterParts, md.weaponPart, md.enemyParts, md.weaponExtraParts, md.textures);
+            updateSweepTimelineReadout();
+            if ($("sweep3dModelBadge")) $("sweep3dModelBadge").textContent = formatModelBadge(md);
+          } else if (mSeq === sweepState._modelReqSeq && (!md || !md.ok)) {
+            sweepState.lastModelKey = "";
+            if ($("sweep3dModelBadge")) {
+              $("sweep3dModelBadge").textContent = `Model load failed: ${(md && md.error) || "unknown"}`;
+            }
+          }
+        }).catch((err) => {
+          sweepState.lastModelKey = "";
+          if ($("sweep3dModelBadge")) {
+            $("sweep3dModelBadge").textContent = `Model load error: ${String(err || "").slice(0, 60)}`;
+          }
+        });
+      }
+    }
+    updateSweepTimelineReadout();
+  }
+
+  function stepSweepPlayback(ts) {
+    if (!sweepState.playing || state.activeView !== "sweeps") {
+      stopSweepPlayback();
+      return;
+    }
+    const { wep, ms, mv, evalRes } = getSelectedSweepMove();
+    if (!mv) {
+      stopSweepPlayback();
+      return;
+    }
+    if (!sweepState.lastPlayTs) sweepState.lastPlayTs = ts;
+    const dt = Math.min(0.1, (ts - sweepState.lastPlayTs) / 1000.0);
+    sweepState.lastPlayTs = ts;
+
+    const isChain = Boolean(sweepState.chainMode && sweepState.chainAids.length > 1);
+
+    if (sweepState.viewMode === "3d") {
+      const totalF = Math.max(2, mv.totalF || 120);
+      const prevF = sweepState._prevAudioF >= 0 ? sweepState._prevAudioF : sweepState.frameIdx;
+      const dt60 = dt * 60.0 * (sweepState.speed || 1.0);
+      const rawNext = sweepState.frameIdx + dt60;
+      const hStartCur = mv.hitStart ?? mv.startupF ?? 0;
+      const hEndCur = mv.hitEnd ?? (hStartCur + Math.max(0, (mv.activeF || 1) - 1));
+      const isLastChainHit = !isChain || sweepState.chainPos >= sweepState.chainAids.length - 1;
+      const taeCancelF = Number(mv.cancelF || 0);
+      const chainCutF = isLastChainHit
+        ? totalF
+        : Math.min(
+            totalF - 2,
+            taeCancelF > 0 ? Math.max(hEndCur + 2, taeCancelF) : Math.max(hEndCur + 12, hStartCur + (mv.activeF || 1) + 10)
+          );
+
+      if (isChain && rawNext >= chainCutF) {
+        const nextPos = (sweepState.chainPos + 1) % sweepState.chainAids.length;
+        const nextAid = sweepState.chainAids[nextPos];
+        const prevClip = sweepState.renderer3d ? sweepState.renderer3d.getCurrentClip() : null;
+        const prevYawRad = sweepState.renderer3d ? sweepState.renderer3d.getCurrentYawRad() : 0;
+        const prevFromF = sweepState.frameIdx;
+        sweepState.chainPos = nextPos;
+        sweepState.selectedAid = nextAid;
+        sweepState.frameIdx = 0;
+        sweepState._prevAudioF = -0.01;
+        const { mv: nextMv, evalRes: nextEv } = getSelectedSweepMove();
+        if (nextMv) {
+          highlightActiveSweepMoveRow(nextAid, true);
+          renderSweepSvg();
+          const blendF = (!isLastChainHit && nextMv.blendF)
+            ? Math.max(4, Math.min(18, Number(nextMv.blendF)))
+            : 10;
+          if (sweepState.renderer3d && nextMv.hkx && sweepState.animCache[nextMv.hkx]) {
+            sweepState.lastAnimKey = nextMv.hkx;
+            const blendOpts = (!isLastChainHit && prevClip)
+              ? { fromClip: prevClip, fromF: prevFromF, blendFrames: blendF, fromYawRad: prevYawRad, keepEnemyReact: true }
+              : { keepEnemyReact: true };
+            sweepState.renderer3d.setAnimationClip(sweepState.animCache[nextMv.hkx], blendOpts);
+            sweepState.renderer3d.setPlaybackContext(0, nextMv, nextEv, {
+              showHitbox: sweepState.showHitbox,
+              showTrail: sweepState.showTrail,
+              showGhost: sweepState.showGhost,
+              showEnemy: sweepState.showEnemy,
+              showBulletVfx: sweepState.showBulletVfx,
+              turnMode: sweepState.turnMode,
+              turnRule: sweepState.turnRule || "faster",
+              previewTurn: sweepState.turnMode !== "straight",
+              pairedWeapon: Boolean(wep && wep.paired),
+              isAowMode: sweepState.mode === "aow",
+              aowGrip: sweepState.aowGrip || "2H",
+              playing: true,
+              dt60,
+              prevF: -0.01,
+              moveKey: `${nextMv.aid}|${nextPos}`,
+            });
+          } else {
+            syncSweep3dScene(false);
+          }
+          syncSweepViewVisibility();
+          updateSweepTimelineReadout();
+        }
+        sweepState.rafId = requestAnimationFrame(stepSweepPlayback);
+        return;
+      }
+
+      const wrapped = rawNext >= totalF;
+      const nextF = rawNext % totalF;
+      if (wrapped && !isChain && sweepState.renderer3d?.resetEnemyReaction) {
+        sweepState.renderer3d.resetEnemyReaction();
+      }
+      sweepState.frameIdx = nextF;
+      sweepState._prevAudioF = nextF;
+      if (sweepState.renderer3d) {
+        sweepState.renderer3d.setPlaybackContext(sweepState.frameIdx, mv, evalRes, {
+          showHitbox: sweepState.showHitbox,
+          showTrail: sweepState.showTrail,
+          showGhost: sweepState.showGhost,
+          showEnemy: sweepState.showEnemy,
+          showBulletVfx: sweepState.showBulletVfx,
+          turnMode: sweepState.turnMode,
+          turnRule: sweepState.turnRule || "faster",
+          previewTurn: sweepState.turnMode !== "straight",
+          pairedWeapon: Boolean(wep && wep.paired),
+          isAowMode: sweepState.mode === "aow",
+          aowGrip: sweepState.aowGrip || "2H",
+          playing: true,
+          dt60: (wrapped && !isChain) ? 0 : dt60,
+          prevF: (wrapped && !isChain) ? -0.01 : prevF,
+          moveKey: `${mv.aid}|${sweepState.chainPos}`,
+        });
+      }
+      if (sweepState.soundEnabled && window.ErrSweepsAudio && !state.selfTestMode && rawNext !== prevF) {
+        const crossed = (tf) => (!wrapped ? (prevF < tf && nextF >= tf) : ((prevF < tf && tf < totalF) || (0 <= tf && nextF >= tf)));
+        const hStart = mv.hitStart ?? mv.startupF ?? 0;
+        const hEnd = mv.hitEnd ?? (hStart + Math.max(0, (mv.activeF || 1) - 1));
+        const swingF = Math.max(1, hStart - 2);
+        const lbl = String(mv.label || "");
+        const isHeavyMv = lbl.includes("R2") || lbl.includes("Charged") || lbl.includes("Jump") || mv.grip === "Skill";
+        let hasRealSwingInMove = false;
+        let playedRealSfx = false;
+        const firedThisTick = new Set();
+        if (Array.isArray(mv.sfx) && mv.sfx.length) {
+          for (const sEv of mv.sfx) {
+            const sf = Number(sEv[0] ?? -1);
+            const sType = Number(sEv[1] || 1);
+            const sid = Number(sEv[2] || 0);
+            if (sf < 0 || sid <= 0) continue;
+            const evName = sweepSfxEventName(sType, sid);
+            if (
+              sf >= Math.max(0, hStart - 10) &&
+              sf <= hEnd + 4 &&
+              window.ErrSweepsAudio.hasDecodedEvent?.(evName)
+            ) {
+              hasRealSwingInMove = true;
+            }
+            if (crossed(sf)) {
+              if (firedThisTick.has(evName)) continue;
+              const evVol = sType === 5 ? 0.36 : 0.72;
+              if (window.ErrSweepsAudio.playGameEvent?.(evName, sweepState.speed, evVol)) {
+                firedThisTick.add(evName);
+                playedRealSfx = true;
+              }
+            }
+          }
+        }
+        if (Array.isArray(mv.bullets) && mv.bullets.length) {
+          for (const b of mv.bullets) {
+            const bSfx = Number(b?.sfxB || 0);
+            if (!b || bSfx <= 0) continue;
+            const bSp = Number(b.spawnF || 0);
+            if (!crossed(bSp)) continue;
+            const hasNearInMoveSfx = Array.isArray(mv.sfx) && mv.sfx.some((sEv) => (
+              Number(sEv[1] || 0) === 5 &&
+              Number(sEv[2] || 0) === bSfx &&
+              Math.abs(Number(sEv[0] ?? -99) - bSp) <= 6
+            ));
+            if (hasNearInMoveSfx) continue;
+            const evName = sweepSfxEventName(5, bSfx);
+            if (firedThisTick.has(evName)) continue;
+            if (window.ErrSweepsAudio.playGameEvent?.(evName, sweepState.speed, 0.34)) {
+              firedThisTick.add(evName);
+            }
+          }
+        }
+        if (!hasRealSwingInMove && !playedRealSfx) {
+          if (crossed(2) && (lbl.includes("Charged") || hStart >= 50)) {
+            window.ErrSweepsAudio.playWindup(lbl.includes("Charged"));
+          }
+          if (crossed(swingF)) {
+            window.ErrSweepsAudio.playSwing(wep ? wep.wt : "", sweepState.speed, isHeavyMv, false);
+            if (mv.framesL) {
+              window.ErrSweepsAudio.playSwing(wep ? wep.wt : "", sweepState.speed, isHeavyMv, true);
+            }
+          }
+        }
+        if (sweepState.showEnemy && sweepState.renderer3d) {
+          const hs = sweepState.renderer3d.getHitReactionState();
+          const hitFs = (hs && Array.isArray(hs.hitFrames) && hs.hitFrames.length)
+            ? hs.hitFrames
+            : (hs && hs.firstHitF !== null ? [hs.firstHitF] : []);
+          const crossedHit = hitFs.some((hf) => crossed(hf));
+          if (crossedHit) {
+            const hitEv = window.ErrSweepsAudio.resolveHitEventName?.(
+              mv.atkType,
+              mv.atkMtrl,
+              wep ? wep.atkMtrl : 0,
+              mv.dmgLv,
+              mv.atkAttr
+            );
+            const hitVol = (mv.dmgLv ?? 1) >= 4 ? 0.48 : ((mv.dmgLv ?? 1) >= 2 ? 0.44 : 0.40);
+            const playedRealHit = hitEv && window.ErrSweepsAudio.playGameEvent?.(hitEv, sweepState.speed, hitVol);
+            if (!playedRealHit) {
+              window.ErrSweepsAudio.playHit(mv.dmgLv ?? 1, wep ? wep.wt : "", sweepState.speed);
+            }
+          }
+        }
+      }
+      updateSweepTimelineReadout();
+    } else if (dt >= 0.055) {
+      const nF = (evalRes && evalRes.frames && evalRes.frames.length) || 1;
+      const nextIdx2d = Math.floor(sweepState.frameIdx) + 1;
+      if (isChain && nextIdx2d >= nF) {
+        const nextPos = (sweepState.chainPos + 1) % sweepState.chainAids.length;
+        sweepState.chainPos = nextPos;
+        sweepState.selectedAid = sweepState.chainAids[nextPos];
+        sweepState.frameIdx = 0;
+        highlightActiveSweepMoveRow(sweepState.selectedAid, true);
+        renderSweepSvg();
+      } else {
+        sweepState.frameIdx = nextIdx2d % nF;
+        renderSweepSvg();
+      }
+    }
+    sweepState.rafId = requestAnimationFrame(stepSweepPlayback);
+  }
+
+  function toggleSweepPlay() {
+    if (sweepState.playing) {
+      stopSweepPlayback();
+      return;
+    }
+    const { mv } = getSelectedSweepMove();
+    if (!mv) return;
+    if (sweepState.soundEnabled && window.ErrSweepsAudio && !state.selfTestMode) {
+      window.ErrSweepsAudio.unlock();
+    }
+    sweepState._prevAudioF = sweepState.frameIdx - 0.01;
+    sweepState.playing = true;
+    sweepState.lastPlayTs = 0;
+    if ($("sweepFramePlayBtn")) $("sweepFramePlayBtn").textContent = "Pause";
+    sweepState.rafId = requestAnimationFrame(stepSweepPlayback);
+  }
+
+  function getSelectedSweepWeapon() {
+    if (!sweepState.data) return null;
+    const weps = sweepState.data.weapons || {};
+    if (sweepState.mode === "aow") {
+      const aow = getSelectedSweepAow();
+      if (aow) {
+        const comp = getCompatibleWeaponsForAow(aow);
+        const compBids = new Set(comp.map((x) => x[0]));
+        if (sweepState.aowWeaponBid && compBids.has(sweepState.aowWeaponBid)) {
+          return weps[sweepState.aowWeaponBid];
+        }
+        const eqIds = getEquippedBaseSweepIds();
+        const eqMatch = comp.find(([bid]) => eqIds.has(bid));
+        const clayMatch = comp.find(([bid]) => bid === "3180000");
+        const picked = eqMatch || clayMatch || comp[0];
+        if (picked) {
+          sweepState.aowWeaponBid = picked[0];
+          return picked[1];
+        }
+      }
+    }
+    if (sweepState.selectedBid && weps[sweepState.selectedBid]) return weps[sweepState.selectedBid];
+    const eqIds = Array.from(getEquippedBaseSweepIds());
+    const first = eqIds.find((id) => weps[id]) || (weps["3180000"] ? "3180000" : Object.keys(weps)[0]);
+    if (first) sweepState.selectedBid = first;
+    return first ? weps[first] : null;
+  }
+
+  function getDefaultMoveForWeapon(wep, ms) {
+    if (!ms || !ms.moves || !ms.moves.length) return null;
+    if (wep && wep.paired) {
+      return ms.moves.find((m) => m.aid === 32000) || ms.moves.find((m) => m.aid === 30000) || ms.moves[0];
+    }
+    return ms.moves.find((m) => m.aid === 30000) || ms.moves.find((m) => m.aid === 32000) || ms.moves[0];
+  }
+
+  function getSelectedSweepMove() {
+    if (!sweepState.data) return { wep: null, ms: null, mv: null, evalRes: null, aow: null };
+    if (sweepState.mode === "aow") {
+      const aow = getSelectedSweepAow();
+      const wep = getSelectedSweepWeapon();
+      if (!aow || !wep || !aow.moves || !aow.moves.length) {
+        return { wep, ms: aow, mv: null, evalRes: null, aow };
+      }
+      let mv = aow.moves.find((m) => m.aid === sweepState.selectedAid) || null;
+      if (!mv) {
+        if ((sweepState.aowGrip || "2H") === "2H") {
+          mv = aow.moves.find((m) => m.aid >= 46000 && m.aid < 47000) || aow.moves[0];
+        } else {
+          mv = aow.moves.find((m) => !(m.aid >= 46000 && m.aid < 47000)) || aow.moves[0];
+        }
+        sweepState.selectedAid = mv.aid;
+      }
+      const evalRes = evaluateMoveDeadAngle(mv, wep.len, aow.refLen || 1.2, sweepState.spacing, shouldUseLeftBlade(wep, mv, true));
+      return { wep, ms: aow, mv, evalRes, aow };
+    }
+    const wep = getSelectedSweepWeapon();
+    if (!wep) return { wep: null, ms: null, mv: null, evalRes: null, aow: null };
+    const ms = (sweepState.data.movesets || {})[wep.mk] || null;
+    if (!ms || !ms.moves || !ms.moves.length) return { wep, ms, mv: null, evalRes: null, aow: null };
+    let mv = ms.moves.find((m) => m.aid === sweepState.selectedAid) || null;
+    if (!mv) {
+      mv = getDefaultMoveForWeapon(wep, ms);
+      sweepState.selectedAid = mv.aid;
+    }
+    const evalRes = evaluateMoveDeadAngle(mv, wep.len, ms.refLen, sweepState.spacing, shouldUseLeftBlade(wep, mv, false));
+    return { wep, ms, mv, evalRes, aow: null };
+  }
+
+  function renderSweepLeftList() {
+    const listEl = $("sweepWeaponList");
+    const metaEl = $("sweepListMeta");
+    if (!listEl || !sweepState.data) return;
+    if (sweepState.loadError) {
+      if (metaEl) metaEl.textContent = "Moveset kinematics unavailable";
+      listEl.innerHTML = `<div class="sweep-list-meta" style="padding:12px;color:#f29b94;line-height:1.45;">${escHtml(sweepState.loadError)}</div>`;
+      if ($("sweepVerdictBanner")) $("sweepVerdictBanner").textContent = sweepState.loadError;
+      return;
+    }
+
+    const q = (sweepState.search || "").trim().toLowerCase();
+    const wt = sweepState.wt || "all";
+    const eqIds = sweepState.equippedOnly ? getEquippedBaseSweepIds() : null;
+    const movesets = sweepState.data.movesets || {};
+    const weps = Object.entries(sweepState.data.weapons || {});
+
+    if (sweepState.mode === "aow") {
+      const aows = Object.entries(sweepState.data.ashesOfWar || {});
+      const kindFilter = sweepState.aowKind || "all";
+      const filtered = [];
+      for (const [saId, aow] of aows) {
+        if (kindFilter !== "all" && aow.kind !== kindFilter) continue;
+        const comp = getCompatibleWeaponsForAow(aow);
+        if (!comp.length) continue;
+        if (eqIds && !comp.some(([bid]) => eqIds.has(bid))) continue;
+        if (q) {
+          const hitText = aow.name.toLowerCase().includes(q) ||
+            (aow.kind === "unique" ? "unique" : "gem ash").includes(q) ||
+            comp.some(([, w]) => w.name.toLowerCase().includes(q) || w.wt.toLowerCase().includes(q));
+          if (!hitText) continue;
+        }
+        filtered.push([saId, aow, comp.length]);
+      }
+      filtered.sort((a, b) => (b[1].maxSaved - a[1].maxSaved) || a[1].name.localeCompare(b[1].name));
+      if (metaEl) metaEl.textContent = `${filtered.length} Ashes of War & Unique Skills`;
+      listEl.innerHTML = filtered.slice(0, 500).map(([saId, aow, compCnt]) => {
+        const active = String(sweepState.selectedAowId) === String(saId);
+        const ic = getSweepAowIconUri(aow);
+        const kindTxt = aow.kind === "unique" ? "Unique" : "Ash of War";
+        const moveCnt = (aow.moves || []).length;
+        return `<button type="button" class="sweep-w-row${active ? " active" : ""}" data-aow="${saId}">
+          ${ic ? `<img class="sweep-w-ic" src="${ic}" alt="" />` : ""}
+          <span class="sweep-w-info">
+            <div class="sweep-w-name">${escHtml(aow.name)}</div>
+            <div class="sweep-w-sub">${kindTxt} &middot; ${compCnt} ${compCnt === 1 ? "weapon" : "weapons"} &middot; ${moveCnt} ${moveCnt === 1 ? "stage" : "stages"}</div>
+          </span>
+          <span class="sweep-saved-pill${aow.maxSaved > 0 ? "" : " zero"}">${aow.maxSaved > 0 ? `+${aow.maxSaved}f` : "0f"}</span>
+        </button>`;
+      }).join("") || `<div class="sweep-list-meta" style="padding:12px;">No Ashes of War match filters.</div>`;
+    } else if (sweepState.mode === "leader") {
+      const rows = [];
+      for (const [bid, w] of weps) {
+        if (wt !== "all" && w.wt !== wt) continue;
+        if (eqIds && !eqIds.has(bid)) continue;
+        if (q && !w.name.toLowerCase().includes(q) && !w.wt.toLowerCase().includes(q)) continue;
+        const ms = movesets[w.mk];
+        if (!ms || !ms.moves) continue;
+        for (const m of ms.moves) {
+          const ev = evaluateMoveDeadAngle(m, w.len, ms.refLen, sweepState.spacing, shouldUseLeftBlade(w, m, false));
+          if (ev.framesSaved > 0) {
+            rows.push({ bid, w, m, ev });
+          }
+        }
+      }
+      rows.sort((a, b) => (b.ev.framesSaved - a.ev.framesSaved) || (b.ev.turnDeg - a.ev.turnDeg) || a.w.name.localeCompare(b.w.name));
+      const top = rows.slice(0, 120);
+      if (metaEl) metaEl.textContent = `${rows.length} dead-angle attacks found (showing top ${top.length})`;
+      listEl.innerHTML = top.map(({ bid, w, m, ev }) => {
+        const active = sweepState.selectedBid === bid && sweepState.selectedAid === m.aid;
+        const ic = getSweepWeaponIconUri(w);
+        return `<button type="button" class="sweep-w-row${active ? " active" : ""}" data-bid="${bid}" data-aid="${m.aid}">
+          ${ic ? `<img class="sweep-w-ic" src="${ic}" alt="" />` : ""}
+          <span class="sweep-w-info">
+            <div class="sweep-w-name">${escHtml(w.name)} &middot; ${escHtml(m.label)}</div>
+            <div class="sweep-w-sub">${escHtml(w.wt)} &middot; Turn ${ev.turnDir} ${ev.turnDeg}&deg;</div>
+          </span>
+          <span class="sweep-saved-pill">+${ev.framesSaved}f</span>
+        </button>`;
+      }).join("") || `<div class="sweep-list-meta" style="padding:12px;">No dead-angle hits match filters.</div>`;
+    } else {
+      const filtered = [];
+      for (const [bid, w] of weps) {
+        if (wt !== "all" && w.wt !== wt) continue;
+        if (eqIds && !eqIds.has(bid)) continue;
+        if (q && !w.name.toLowerCase().includes(q) && !w.wt.toLowerCase().includes(q)) continue;
+        filtered.push([bid, w]);
+      }
+      filtered.sort((a, b) => (b[1].maxSaved - a[1].maxSaved) || a[1].name.localeCompare(b[1].name));
+      if (metaEl) metaEl.textContent = `${filtered.length} melee weapons · ${Object.keys(movesets).length} ERR movesets`;
+      listEl.innerHTML = filtered.slice(0, 500).map(([bid, w]) => {
+        const active = sweepState.selectedBid === bid;
+        const ic = getSweepWeaponIconUri(w);
+        return `<button type="button" class="sweep-w-row${active ? " active" : ""}" data-bid="${bid}">
+          ${ic ? `<img class="sweep-w-ic" src="${ic}" alt="" />` : ""}
+          <span class="sweep-w-info">
+            <div class="sweep-w-name">${escHtml(w.name)}</div>
+            <div class="sweep-w-sub">${escHtml(w.wt)} &middot; ${w.len.toFixed(2)}m &middot; ${escHtml(w.bestMove)}</div>
+          </span>
+          <span class="sweep-saved-pill${w.maxSaved > 0 ? "" : " zero"}">${w.maxSaved > 0 ? `+${w.maxSaved}f` : "0f"}</span>
+        </button>`;
+      }).join("") || `<div class="sweep-list-meta" style="padding:12px;">No weapons match filters.</div>`;
+    }
+
+    listEl.querySelectorAll(".sweep-w-row").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+        stopSweepPlayback();
+        sweepState.focusedList = "left";
+        if (btn.dataset.aow) {
+          sweepState.selectedAowId = btn.dataset.aow;
+          sweepState.selectedAid = null;
+        } else {
+          const prevBid = sweepState.selectedBid;
+          sweepState.selectedBid = btn.dataset.bid;
+          if (btn.dataset.aid) sweepState.selectedAid = Number(btn.dataset.aid);
+          else if (prevBid !== btn.dataset.bid) sweepState.selectedAid = null;
+        }
+        const { mv } = getSelectedSweepMove();
+        sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+        renderSweepWorkspace(shouldAuto);
+      });
+    });
+  }
+
+  function renderSweepMovesTable() {
+    const body = $("sweepMovesBody");
+    if (!body) return;
+    const { wep, ms, mv } = getSelectedSweepMove();
+    if (!wep || !ms || !ms.moves) {
+      body.innerHTML = "";
+      return;
+    }
+    let list = ms.moves.map((m, idx) => ({
+      m,
+      idx,
+      ev: evaluateMoveDeadAngle(m, wep.len, ms.refLen || 1.2, sweepState.spacing, shouldUseLeftBlade(wep, m, sweepState.mode === "aow")),
+    }));
+    if (sweepState.mode !== "aow" && sweepState.grip !== "all") {
+      list = list.filter((x) => x.m.grip === sweepState.grip);
+    }
+    if (sweepState.sortBy === "saved") {
+      list.sort((a, b) => (b.ev.framesSaved - a.ev.framesSaved) || (a.m.startupF - b.m.startupF));
+    } else if (sweepState.sortBy === "startup") {
+      list.sort((a, b) => (a.m.startupF - b.m.startupF) || (b.ev.framesSaved - a.ev.framesSaved));
+    }
+
+    body.innerHTML = list.map(({ m, ev }) => {
+      const active = mv && mv.aid === m.aid;
+      const turnTxt = (ev.framesSaved > 0 || ev.missRecovery) ? `${ev.turnDir} ${ev.turnDeg}&deg;` : (m.bulletOnly ? "Bullet" : "Straight");
+      const savTxt = ev.framesSaved > 0
+        ? `<span class="sweep-save-pill faster" title="Faster Hit: connects ${ev.framesSaved}f earlier than straight">+${ev.framesSaved}f (${ev.msSaved}ms)</span>`
+        : (ev.missRecovery
+          ? `<span class="sweep-save-pill connect" title="Miss-Recovery: straight misses at this spacing, turning connects">Miss-Recovery</span>`
+          : (ev.missRecoveryAvailable
+            ? `<span class="sweep-save-pill miss-avail" title="Miss-Recovery available — switch Turn to Faster + Miss-Recovery">Miss-Rec</span>`
+            : `<span class="dim">0f</span>`));
+      const hasSkillFx = (Array.isArray(m.bullets) && m.bullets.length) || (Array.isArray(m.vfx) && m.vfx.length);
+      const bulTag = (hasSkillFx && !m.bulletOnly) ? ` <span class="dim" title="Has projectile / skill VFX">&#x2726;</span>` : "";
+      return `<tr class="sweep-mv-row${active ? " active" : ""}" data-aid="${m.aid}">
+        <td class="left">${escHtml(m.label)}${bulTag}</td>
+        <td class="center">${escHtml(m.sweepDir || "-")}</td>
+        <td class="center" style="color:${(ev.framesSaved > 0 || ev.missRecovery) ? "var(--text-peak)" : "var(--text-muted)"};">${turnTxt}</td>
+        <td>${savTxt}</td>
+        <td class="center dim">${m.startupF}/${m.activeF}f (L:${m.turnLockF})</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="5" class="center dim">No moves for this grip filter.</td></tr>`;
+
+    body.querySelectorAll(".sweep-mv-row").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+        stopSweepPlayback();
+        sweepState.focusedList = "right";
+        sweepState.selectedAid = Number(tr.dataset.aid);
+        const { mv: selMv } = getSelectedSweepMove();
+        sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && selMv) ? (selMv.hitStart ?? selMv.startupF ?? 0) : 0;
+        renderSweepWorkspace(shouldAuto);
+      });
+    });
+  }
+
+  function renderSweepSvg() {
+    const svg = $("sweepSvg");
+    const { wep, ms, mv, evalRes, aow } = getSelectedSweepMove();
+    if (!svg || !wep || !ms || !mv || !evalRes || !evalRes.frames.length) return;
+
+    if (sweepState.mode === "aow" && aow) {
+      const aowSel = $("sweepAowWeaponSel");
+      const badgeEl = $("sweepAowRestrictBadge");
+      const comp = getCompatibleWeaponsForAow(aow);
+      if (aowSel) {
+        aowSel.innerHTML = comp.map(([bid, w]) =>
+          `<option value="${bid}">${escHtml(w.name)} (${escHtml(w.wt)} · ${w.len.toFixed(2)}m)</option>`
+        ).join("");
+        if (sweepState.aowWeaponBid && comp.some(([bid]) => bid === sweepState.aowWeaponBid)) {
+          aowSel.value = sweepState.aowWeaponBid;
+        }
+      }
+      if (badgeEl) {
+        const wtNames = (sweepState.data && sweepState.data.weaponTypes) || {};
+        const clsList = Array.from(new Set(comp.map(([, w]) => w.wt)));
+        if (aow.kind === "unique") {
+          badgeEl.textContent = comp.length === 1 ? `Unique to ${comp[0][1].name}` : `Unique (${comp.length} weapons)`;
+        } else {
+          const wtTxts = (aow.allowedWtIds || []).map((id) => wtNames[String(id)]).filter(Boolean);
+          const lblList = wtTxts.length ? wtTxts : clsList;
+          badgeEl.textContent = `${comp.length} compatible · ${lblList.slice(0, 3).join(", ")}${lblList.length > 3 ? ` +${lblList.length - 3}` : ""}`;
+        }
+      }
+    }
+
+    const frames = evalRes.frames;
+    const framesL = evalRes.framesL;
+    const fi = sweepState.viewMode === "2d"
+      ? Math.max(0, Math.min(frames.length - 1, Math.round(sweepState.frameIdx)))
+      : Math.max(0, Math.min(frames.length - 1, Math.round(sweepState.frameIdx) - (mv.startupF || 0)));
+    updateSweepTimelineReadout();
+
+    const curFr = frames[fi];
+
+    // Header & verdict
+    const dmgLv = mv.dmgLv !== undefined ? mv.dmgLv : 1;
+    const dlMeta = DMG_LEVEL_META[dmgLv] || DMG_LEVEL_META[1];
+    const poiseStr = mv.poise > 0 ? ` · Poise ${mv.poise}` : "";
+    if ($("sweepTitle")) {
+      $("sweepTitle").textContent = (sweepState.mode === "aow" && aow)
+        ? `${aow.name} (${wep.name}) — ${mv.label}`
+        : `${wep.name} — ${mv.label}`;
+    }
+    if ($("sweepSub")) {
+      const fpStr = (sweepState.mode === "aow" && aow && Array.isArray(aow.fp) && aow.fp[0]) ? `FP ${aow.fp[0]} · ` : "";
+      $("sweepSub").textContent = `${fpStr}${wep.wt} · ${mv.sweepDir} · Arc ${mv.arcStart}° → ${mv.arcEnd}° · Hitbox r=${(mv.hitR || 0.34).toFixed(2)}m · Stun: ${dlMeta.name} (Lv.${dmgLv})${poiseStr}`;
+    }
+    if ($("sweepReachBadge")) $("sweepReachBadge").textContent = `Reach: ${wep.len.toFixed(2)}m (Target ${evalRes.dTarget.toFixed(2)}m)`;
+    if ($("sweepMkBadge")) {
+      $("sweepMkBadge").textContent = (sweepState.mode === "aow" && aow) ? `Skill TAE: a${aow.tae}` : `Moveset: ${wep.mk}`;
+    }
+
+    updateSweepVerdictBanner(mv, evalRes);
+
+    // SVG projection: center (210, 245), Forward = Up (-Y), Right = +X
+    const cx = 210;
+    const cy = 248;
+    const maxR = Math.max(evalRes.maxReach + 0.5, evalRes.dTarget + 0.7, 2.2);
+    const pxPerM = 175 / maxR;
+    const toX = (r) => (cx + r * pxPerM).toFixed(1);
+    const toY = (f) => (cy - f * pxPerM).toFixed(1);
+
+    // Polar rings & spokes
+    let gridSvg = "";
+    for (const mRing of [1, 2, 3, 4]) {
+      const rr = mRing * pxPerM;
+      if (rr > 200) continue;
+      gridSvg += `<circle cx="${cx}" cy="${cy}" r="${rr.toFixed(1)}" fill="none" stroke="rgba(var(--accent-rgb), 0.16)" stroke-dasharray="3,4" />`;
+      gridSvg += `<text x="${(cx + 4).toFixed(1)}" y="${(cy - rr + 11).toFixed(1)}" fill="var(--text-dim)" font-size="9">${mRing}m</text>`;
+    }
+    for (const deg of [0, 45, 90, 135, 180, -45, -90, -135]) {
+      const rad = (deg * Math.PI) / 180;
+      const ex = cx + Math.sin(rad) * 185;
+      const ey = cy - Math.cos(rad) * 185;
+      const op = deg === 0 ? 0.35 : 0.12;
+      gridSvg += `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="rgba(var(--accent-rgb), ${op})" />`;
+    }
+
+    // Apply dead-angle turn rotation to 2D view when View Turn is active
+    const applyTurn2d = sweepState.previewTurn && (evalRes.framesSaved > 0 || evalRes.missRecovery);
+    const turnAlpha = applyTurn2d ? ((evalRes.bestTheta * Math.PI) / 180) : 0;
+    const cosT = Math.cos(turnAlpha);
+    const sinT = Math.sin(turnAlpha);
+    const rotView = (r, f) => applyTurn2d ? [r * cosT - f * sinT, r * sinT + f * cosT] : [r, f];
+    const dispFrames = applyTurn2d
+      ? frames.map((fr) => {
+        const [r0, f0] = rotView(fr[0], fr[1]);
+        const [r1, f1] = rotView(fr[2], fr[3]);
+        return [r0, f0, r1, f1, fr[4]];
+      })
+      : frames;
+    const dispFramesL = (applyTurn2d && framesL)
+      ? framesL.map((fr) => {
+        const [r0, f0] = rotView(fr[0], fr[1]);
+        const [r1, f1] = rotView(fr[2], fr[3]);
+        return [r0, f0, r1, f1, fr[4]];
+      })
+      : framesL;
+    const dispCurFr = dispFrames[fi];
+
+    // Enemy target hurtbox circle directly ahead (0.30m Tarnished body radius)
+    const enemyX = Number(toX(0));
+    const enemyY = Number(toY(evalRes.dTarget));
+    const enemyRp = (0.30 * pxPerM).toFixed(1);
+    const curHit = segPointDist2D(dispCurFr[0], dispCurFr[1], dispCurFr[2], dispCurFr[3], 0, evalRes.dTarget) <= (mv.hitR || 0.34) + 0.30 ||
+      (dispFramesL && dispFramesL[fi] && segPointDist2D(dispFramesL[fi][0], dispFramesL[fi][1], dispFramesL[fi][2], dispFramesL[fi][3], 0, evalRes.dTarget) <= (mv.hitR || 0.34) + 0.30);
+
+    // Original (or rotated) tip arc polyline & ribbon
+    const tipPts = dispFrames.map((fr) => `${toX(fr[2])},${toY(fr[3])}`).join(" ");
+    const ribbonPts = dispFrames.map((fr) => `${toX(fr[2])},${toY(fr[3])}`)
+      .concat(dispFrames.slice().reverse().map((fr) => `${toX(fr[0])},${toY(fr[1])}`)).join(" ");
+
+    let ghostSvg = "";
+    if (sweepState.showGhost && (evalRes.framesSaved > 0 || evalRes.missRecovery)) {
+      const alphaRad = (evalRes.bestTheta * Math.PI) / 180; // +theta turns Left -> CCW on screen
+      const cosA = Math.cos(alphaRad);
+      const sinA = Math.sin(alphaRad);
+      const rotPt = (r, f) => [r * cosA - f * sinA, r * sinA + f * cosA];
+      const gTipPts = frames.map((fr) => {
+        const [rr, rf] = rotPt(fr[2], fr[3]);
+        return `${toX(rr)},${toY(rf)}`;
+      }).join(" ");
+      const b0 = frames[evalRes.bestIdx || 0];
+      const [gbr, gbf] = rotPt(b0[0], b0[1]);
+      const [gtr, gtf] = rotPt(b0[2], b0[3]);
+      const [gfr, gff] = rotPt(0, 0.95);
+      ghostSvg = `
+        <polyline points="${gTipPts}" fill="none" stroke="#5ee08a" stroke-width="1.6" stroke-dasharray="4,3" opacity="0.72" />
+        <line x1="${cx}" y1="${cy}" x2="${toX(gfr)}" y2="${toY(gff)}" stroke="#5ee08a" stroke-width="1.5" stroke-dasharray="3,3" opacity="0.85" />
+        <line x1="${toX(gbr)}" y1="${toY(gbf)}" x2="${toX(gtr)}" y2="${toY(gtf)}" stroke="#5ee08a" stroke-width="${Math.max(4, ((mv.hitR || 0.34) * 2 * pxPerM * 0.45)).toFixed(1)}" stroke-linecap="round" opacity="0.32" />
+        <line x1="${toX(gbr)}" y1="${toY(gbf)}" x2="${toX(gtr)}" y2="${toY(gtf)}" stroke="#5ee08a" stroke-width="2.4" stroke-linecap="round" />
+        <circle cx="${toX(gtr)}" cy="${toY(gtf)}" r="4" fill="#5ee08a" />
+        <text x="${toX(gfr)}" y="${(Number(toY(gff)) - 6).toFixed(1)}" text-anchor="middle" fill="#5ee08a" font-size="10" font-weight="700">Aim (${evalRes.turnDir} ${evalRes.turnDeg}&deg;)</text>
+      `;
+    }
+
+    const frameDots = dispFrames.map((fr, idx) => {
+      const isStraightHit = evalRes.sIdx === idx;
+      const fill = idx === 0 ? "#ffe49c" : (isStraightHit ? "#78b7ff" : "rgba(var(--accent-rgb), 0.7)");
+      const rad = (idx === 0 || isStraightHit) ? 4 : 2.1;
+      return `<circle cx="${toX(fr[2])}" cy="${toY(fr[3])}" r="${rad}" fill="${fill}" />`;
+    }).join("");
+
+    const capStroke = Math.max(6, ((mv.hitR || 0.34) * 2 * pxPerM)).toFixed(1);
+    let dualSvg = "";
+    if (dispFramesL && dispFramesL[fi]) {
+      const lf = dispFramesL[fi];
+      dualSvg = `
+        <line x1="${toX(lf[0])}" y1="${toY(lf[1])}" x2="${toX(lf[2])}" y2="${toY(lf[3])}" stroke="rgba(120,183,255,0.22)" stroke-width="${capStroke}" stroke-linecap="round" />
+        <line x1="${toX(lf[0])}" y1="${toY(lf[1])}" x2="${toX(lf[2])}" y2="${toY(lf[3])}" stroke="#78b7ff" stroke-width="2.5" stroke-linecap="round" />
+      `;
+    }
+
+    let bulletSvg = "";
+    if (Array.isArray(mv.bullets) && mv.bullets.length) {
+      const fCur2d = sweepState.viewMode === "2d" ? ((mv.startupF || 0) + fi) : sweepState.frameIdx;
+      for (const b of mv.bullets) {
+        const count = Math.max(1, b.num || 1);
+        for (let k = 0; k < count; k++) {
+          const sf = (b.spawnF || 0) + k * (b.intervalF || 0);
+          const ofs = k - (count - 1) * 0.5;
+          const ang = ((-(b.angY || 0) - ofs * (b.angSpreadY || 0)) * Math.PI) / 180;
+          const distM = Math.min(evalRes.dTarget + 0.8, b.dist || 6.0);
+          const x1 = Math.sin(ang) * distM, y1 = Math.cos(ang) * distM;
+          bulletSvg += `<line x1="${cx}" y1="${cy}" x2="${toX(x1)}" y2="${toY(y1)}" stroke="rgba(84,216,255,0.38)" stroke-width="1.4" stroke-dasharray="3,3" />`;
+          const age = fCur2d - sf;
+          if (age >= 0 && age <= (b.lifeF || 60)) {
+            const dNow = Math.min(distM, (b.v0 || 0) * (age / 60.0));
+            const rNow = ((b.r0 || 0.25) + ((b.r1 || b.r0 || 0.25) - (b.r0 || 0.25)) * ((b.spreadF || 0) > 0 ? Math.min(1, age / b.spreadF) : 1)) * pxPerM;
+            bulletSvg += `<circle cx="${toX(Math.sin(ang) * dNow)}" cy="${toY(Math.cos(ang) * dNow)}" r="${Math.max(3, rNow).toFixed(1)}" fill="rgba(84,216,255,0.28)" stroke="#54d8ff" stroke-width="1.8" />`;
+          }
+        }
+      }
+    }
+
+    const triDeg = applyTurn2d ? -evalRes.bestTheta : 0;
+    svg.innerHTML = `
+      ${gridSvg}
+      <polygon points="${ribbonPts}" fill="rgba(var(--accent-bright-rgb), 0.14)" stroke="none" />
+      <polyline points="${tipPts}" fill="none" stroke="var(--text-amber)" stroke-width="2" opacity="0.88" />
+      ${frameDots}
+      <circle cx="${enemyX}" cy="${enemyY}" r="${enemyRp}" fill="${curHit ? "rgba(238, 108, 101, 0.34)" : "rgba(238, 108, 101, 0.14)"}" stroke="${curHit ? "#ff7770" : "#ee6c65"}" stroke-width="${curHit ? 2.2 : 1.4}" />
+      <text x="${enemyX}" y="${(enemyY - Number(enemyRp) - 5).toFixed(1)}" text-anchor="middle" fill="#ee6c65" font-size="10" font-weight="700">Enemy (${evalRes.dTarget.toFixed(2)}m)</text>
+      ${ghostSvg}
+      ${bulletSvg}
+      <line x1="${toX(dispCurFr[0])}" y1="${toY(dispCurFr[1])}" x2="${toX(dispCurFr[2])}" y2="${toY(dispCurFr[3])}" stroke="rgba(var(--accent-peak-rgb), 0.24)" stroke-width="${capStroke}" stroke-linecap="round" />
+      <line x1="${toX(dispCurFr[0])}" y1="${toY(dispCurFr[1])}" x2="${toX(dispCurFr[2])}" y2="${toY(dispCurFr[3])}" stroke="#ffe49c" stroke-width="3" stroke-linecap="round" />
+      <circle cx="${toX(dispCurFr[2])}" cy="${toY(dispCurFr[3])}" r="4.2" fill="#ffe49c" />
+      ${dualSvg}
+      <circle cx="${cx}" cy="${cy}" r="7" fill="rgba(var(--surface-hi-rgb), 0.95)" stroke="var(--text-gold-bright)" stroke-width="1.6" />
+      <polygon points="${cx},${cy - 14} ${cx - 5},${cy - 5} ${cx + 5},${cy - 5}" transform="rotate(${triDeg} ${cx} ${cy})" fill="var(--text-gold-bright)" opacity="0.85" />
+      <text x="${cx}" y="${cy + 19}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">Player (${applyTurn2d ? `${evalRes.turnDir} ${evalRes.turnDeg}` : "0"}&deg;)</text>
+      <g font-size="9.5" fill="var(--text-muted)">
+        <circle cx="18" cy="18" r="3.5" fill="#ffe49c" /><text x="26" y="21">Frame 1</text>
+        <circle cx="88" cy="18" r="3.5" fill="#78b7ff" /><text x="96" y="21">Straight Hit</text>
+        <circle cx="176" cy="18" r="3.5" fill="#5ee08a" /><text x="184" y="21">Dead-Angle Aim</text>
+      </g>
+    `;
+  }
+
+  function renderSweepWorkspace(autoStart = false) {
+    syncSweepViewVisibility();
+    renderSweepLeftList();
+    renderSweepMovesTable();
+    const { mv } = getSelectedSweepMove();
+    if (!autoStart && sweepState.viewMode === "3d" && mv && !sweepState.previewTurn && sweepState.frameIdx === 0 && (mv.hitStart || mv.startupF)) {
+      sweepState.frameIdx = mv.hitStart ?? mv.startupF ?? 0;
+    }
+    renderSweepSvg();
+    if (sweepState.viewMode === "3d") {
+      syncSweep3dScene(true);
+    }
+    if (autoStart && mv && !sweepState.playing && !state._selfTest) {
+      sweepState.frameIdx = 0;
+      toggleSweepPlay();
+    }
+  }
+
+  async function openWeaponInSweeps(weaponObj) {
+    await switchMainView("sweeps");
+    await ensureSweepsLoaded();
+    if (weaponObj && sweepState.data && sweepState.data.weapons) {
+      const weps = sweepState.data.weapons;
+      const bid = String(Math.floor(Number(weaponObj.id || 0) / 10000) * 10000);
+      let matchKey = weps[bid] ? bid : null;
+      if (!matchKey && (weaponObj.baseName || weaponObj.name)) {
+        const lower = String(weaponObj.baseName || weaponObj.name).toLowerCase();
+        const found = Object.entries(weps).find(([, w]) => w.name.toLowerCase() === lower);
+        if (found) matchKey = found[0];
+      }
+      if (matchKey) {
+        const shouldAuto = Boolean(sweepState.autoplay);
+        stopSweepPlayback();
+        sweepState.mode = "weapons";
+        sweepState.selectedBid = matchKey;
+        sweepState.selectedAid = null;
+        const { mv } = getSelectedSweepMove();
+        sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+        renderSweepWorkspace(shouldAuto);
+      }
+    }
+  }
+
+  function navigateSweepActiveList(delta) {
+    const pickLeft = sweepState.focusedList === "left";
+    let listSide = pickLeft ? "left" : "right";
+    let rows = Array.from(document.querySelectorAll(
+      listSide === "left" ? "#sweepWeaponList .sweep-w-row" : "#sweepMovesBody tr.sweep-mv-row"
+    ));
+    if (!rows.length) {
+      listSide = listSide === "left" ? "right" : "left";
+      rows = Array.from(document.querySelectorAll(
+        listSide === "left" ? "#sweepWeaponList .sweep-w-row" : "#sweepMovesBody tr.sweep-mv-row"
+      ));
+    }
+    if (!rows.length) return false;
+    const curIdx = rows.findIndex((el) => el.classList.contains("active"));
+    const nextIdx = curIdx < 0
+      ? (delta > 0 ? 0 : rows.length - 1)
+      : Math.max(0, Math.min(rows.length - 1, curIdx + delta));
+    if (curIdx >= 0 && nextIdx === curIdx) return false;
+    const target = rows[nextIdx];
+    const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+    stopSweepPlayback();
+    sweepState.focusedList = listSide;
+    if (listSide === "left") {
+      if (target.dataset.aow) {
+        sweepState.selectedAowId = target.dataset.aow;
+        sweepState.selectedAid = null;
+      } else {
+        const prevBid = sweepState.selectedBid;
+        sweepState.selectedBid = target.dataset.bid;
+        if (target.dataset.aid) sweepState.selectedAid = Number(target.dataset.aid);
+        else if (prevBid !== target.dataset.bid) sweepState.selectedAid = null;
+      }
+    } else {
+      sweepState.selectedAid = Number(target.dataset.aid);
+    }
+    const { mv } = getSelectedSweepMove();
+    sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+    renderSweepWorkspace(shouldAuto);
+    const activeSel = listSide === "left"
+      ? "#sweepWeaponList .sweep-w-row.active"
+      : "#sweepMovesBody tr.sweep-mv-row.active";
+    const activeEl = document.querySelector(activeSel);
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+    return true;
+  }
+
+  function stepSweepFrameDelta(delta) {
+    stopSweepPlayback();
+    const { mv, evalRes } = getSelectedSweepMove();
+    if (!mv) return;
+    const maxF = sweepState.viewMode === "3d"
+      ? Math.max(0, (mv.totalF || 120) - 1)
+      : Math.max(0, ((evalRes && evalRes.frames.length) || 1) - 1);
+    sweepState.frameIdx = Math.max(0, Math.min(maxF, Math.round(sweepState.frameIdx) + delta));
+    if (sweepState.viewMode === "3d") {
+      updateSweepTimelineReadout();
+      syncSweep3dScene(false, true);
+    } else {
+      renderSweepSvg();
+    }
+  }
+
+  function bindSweepUiEvents() {
+    $("sweepViewModeTabs")?.querySelectorAll("[data-sv]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        stopSweepPlayback();
+        sweepState.viewMode = btn.dataset.sv === "2d" ? "2d" : "3d";
+        const { mv } = getSelectedSweepMove();
+        sweepState.frameIdx = (sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+        renderSweepWorkspace();
+      });
+    });
+    $("sweepQualityGroup")?.querySelectorAll("[data-sq]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nq = btn.dataset.sq === "high" ? "high" : "low";
+        if (sweepState.quality === nq) return;
+        sweepState.quality = nq;
+        state.sweepQuality = nq;
+        persistSettings();
+        syncSweepViewVisibility();
+        syncSweep3dScene(true);
+      });
+    });
+    $("sweepTurnPreviewGroup")?.querySelectorAll("[data-st]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.st === "preturn" ? "preturn" : (btn.dataset.st === "turn" ? "turn" : "straight");
+        sweepState.turnMode = mode;
+        sweepState.previewTurn = mode !== "straight";
+        stopSweepPlayback();
+        if (sweepState.viewMode === "3d") {
+          sweepState.frameIdx = 0;
+          syncSweepViewVisibility();
+          syncSweep3dScene(false);
+          if (mode !== "straight") toggleSweepPlay();
+        } else {
+          syncSweepViewVisibility();
+          renderSweepSvg();
+        }
+      });
+    });
+    $("sweepCamBtns")?.querySelectorAll("[data-cam]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const r = ensureSweep3dRenderer();
+        if (r) r.setCameraPreset(btn.dataset.cam || "default");
+      });
+    });
+    $("sweepModeWeaponsBtn")?.addEventListener("click", () => {
+      const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+      stopSweepPlayback();
+      sweepState.mode = "weapons";
+      sweepState.selectedAid = null;
+      const { mv } = getSelectedSweepMove();
+      sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+      renderSweepWorkspace(shouldAuto);
+    });
+    $("sweepModeAowBtn")?.addEventListener("click", () => {
+      const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+      stopSweepPlayback();
+      sweepState.mode = "aow";
+      sweepState.selectedAid = null;
+      const { mv } = getSelectedSweepMove();
+      sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+      renderSweepWorkspace(shouldAuto);
+    });
+    $("sweepModeLeaderBtn")?.addEventListener("click", () => {
+      stopSweepPlayback();
+      sweepState.mode = "leader";
+      renderSweepWorkspace();
+    });
+    $("sweepAowKindSel")?.addEventListener("change", (e) => {
+      sweepState.aowKind = e.target.value || "all";
+      renderSweepLeftList();
+    });
+    $("sweepAowWeaponSel")?.addEventListener("change", (e) => {
+      const nb = e.target.value || "";
+      if (nb) {
+        const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+        stopSweepPlayback();
+        sweepState.aowWeaponBid = nb;
+        const { mv } = getSelectedSweepMove();
+        sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+        renderSweepWorkspace(shouldAuto);
+      }
+    });
+    $("sweepAowGripGroup")?.querySelectorAll("[data-aow-grip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextGrip = btn.dataset.aowGrip === "1H" ? "1H" : "2H";
+        if (sweepState.aowGrip === nextGrip) return;
+        const shouldAuto = Boolean(sweepState.playing || sweepState.autoplay);
+        stopSweepPlayback();
+        sweepState.aowGrip = nextGrip;
+        persistSettings();
+        const aow = getSelectedSweepAow();
+        if (aow && Array.isArray(aow.moves) && sweepState.selectedAid) {
+          const curAid = Number(sweepState.selectedAid);
+          const altAid = nextGrip === "2H"
+            ? (curAid >= 40000 && curAid < 41000 ? curAid + 6000 : null)
+            : (curAid >= 46000 && curAid < 47000 ? curAid - 6000 : null);
+          if (altAid && aow.moves.some((m) => m.aid === altAid)) {
+            sweepState.selectedAid = altAid;
+          }
+        }
+        const { mv } = getSelectedSweepMove();
+        sweepState.frameIdx = (!shouldAuto && sweepState.viewMode === "3d" && !sweepState.previewTurn && mv) ? (mv.hitStart ?? mv.startupF ?? 0) : 0;
+        renderSweepWorkspace(shouldAuto);
+      });
+    });
+    $("sweepSearchInput")?.addEventListener("input", (e) => {
+      sweepState.search = e.target.value || "";
+      renderSweepLeftList();
+    });
+    $("sweepClassSel")?.addEventListener("change", (e) => {
+      sweepState.wt = e.target.value || "all";
+      renderSweepLeftList();
+    });
+    $("sweepEquippedOnlyCb")?.addEventListener("change", (e) => {
+      sweepState.equippedOnly = Boolean(e.target.checked);
+      renderSweepLeftList();
+    });
+    $("sweepGripPills")?.querySelectorAll(".sweep-grip-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sweepState.grip = btn.dataset.grip || "all";
+        $("sweepGripPills").querySelectorAll(".sweep-grip-pill").forEach((b) => {
+          b.classList.toggle("active", b.dataset.grip === sweepState.grip);
+        });
+        renderSweepMovesTable();
+      });
+    });
+    $("sweepMoveSortSel")?.addEventListener("change", (e) => {
+      sweepState.sortBy = e.target.value || "order";
+      renderSweepMovesTable();
+    });
+    $("sweepFrameRng")?.addEventListener("input", (e) => {
+      stopSweepPlayback();
+      sweepState.frameIdx = Number(e.target.value) || 0;
+      if (sweepState.viewMode === "3d") {
+        updateSweepTimelineReadout();
+        syncSweep3dScene(false, true);
+      } else {
+        renderSweepSvg();
+      }
+    });
+    $("sweepFramePlayBtn")?.addEventListener("click", () => toggleSweepPlay());
+    $("sweepChainBtn")?.addEventListener("click", () => {
+      const { ms, mv } = getSelectedSweepMove();
+      const info = (ms && mv) ? resolveSweepComboChain(ms, mv.aid) : { aids: [], pos: 0 };
+      if (info.aids.length <= 1) {
+        sweepState.chainMode = false;
+        syncSweepChainState();
+        return;
+      }
+      sweepState.chainMode = !sweepState.chainMode;
+      if (sweepState.chainMode) {
+        if (info.pos >= info.aids.length - 1) {
+          sweepState.selectedAid = info.aids[0];
+          highlightActiveSweepMoveRow(sweepState.selectedAid, true);
+        }
+        syncSweepChainState();
+        prefetchSweepChainAnims(ms, sweepState.chainAids);
+        if (!sweepState.playing) {
+          sweepState.frameIdx = 0;
+          renderSweepSvg();
+          if (sweepState.viewMode === "3d") syncSweep3dScene(false);
+          toggleSweepPlay();
+        } else {
+          updateSweepTimelineReadout();
+        }
+      } else {
+        syncSweepChainState();
+        updateSweepTimelineReadout();
+      }
+    });
+    $("sweepFramePrevBtn")?.addEventListener("click", () => stepSweepFrameDelta(-1));
+    $("sweepFrameNextBtn")?.addEventListener("click", () => stepSweepFrameDelta(1));
+    $("sweepSpeedSel")?.addEventListener("change", (e) => {
+      sweepState.speed = Number(e.target.value) || 1.0;
+    });
+    $("sweepDistSel")?.addEventListener("change", (e) => {
+      sweepState.spacing = Number(e.target.value) || 0.78;
+      renderSweepWorkspace();
+    });
+    $("sweepTurnRuleSel")?.addEventListener("change", (e) => {
+      sweepState.turnRule = e.target.value === "connect" ? "connect" : "faster";
+      persistSettings();
+      renderSweepWorkspace();
+    });
+    $("sweepHitboxToggleCb")?.addEventListener("change", (e) => {
+      sweepState.showHitbox = Boolean(e.target.checked);
+      syncSweep3dScene(false);
+    });
+    $("sweepBulletVfxToggleCb")?.addEventListener("change", (e) => {
+      sweepState.showBulletVfx = Boolean(e.target.checked);
+      syncSweep3dScene(false);
+      persistSettings();
+    });
+    $("sweepTrailToggleCb")?.addEventListener("change", (e) => {
+      sweepState.showTrail = Boolean(e.target.checked);
+      syncSweep3dScene(false);
+    });
+    $("sweepGhostToggleCb")?.addEventListener("change", (e) => {
+      sweepState.showGhost = Boolean(e.target.checked);
+      if (sweepState.viewMode === "3d") syncSweep3dScene(false);
+      else renderSweepSvg();
+    });
+    $("sweepEnemyToggleCb")?.addEventListener("change", (e) => {
+      sweepState.showEnemy = Boolean(e.target.checked);
+      syncSweep3dScene(false);
+    });
+    $("sweepSoundToggleCb")?.addEventListener("change", (e) => {
+      sweepState.soundEnabled = Boolean(e.target.checked);
+      syncSweepViewVisibility();
+      persistSettings();
+      if (sweepState.soundEnabled && window.ErrSweepsAudio && !state.selfTestMode) {
+        window.ErrSweepsAudio.unlock();
+      }
+    });
+    $("sweepVolumeRng")?.addEventListener("input", (e) => {
+      const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+      sweepState.soundVolume = pct / 100.0;
+      if ($("sweepVolumeVal")) $("sweepVolumeVal").textContent = `${Math.round(pct)}%`;
+      window.ErrSweepsAudio?.setVolume?.(sweepState.soundVolume);
+      persistSettings();
+    });
+    $("sweepAutoplayToggleCb")?.addEventListener("change", (e) => {
+      sweepState.autoplay = Boolean(e.target.checked);
+      syncSweepViewVisibility();
+      persistSettings();
+      if (sweepState.autoplay && !sweepState.playing && state.activeView === "sweeps" && !state._selfTest) {
+        const { mv } = getSelectedSweepMove();
+        if (mv) {
+          sweepState.frameIdx = 0;
+          toggleSweepPlay();
+        }
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (state.activeView !== "sweeps") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const ae = document.activeElement;
+      if (ae) {
+        const tag = (ae.tagName || "").toLowerCase();
+        const tp = (ae.type || "").toLowerCase();
+        if (tag === "textarea" || tag === "select" || (tag === "input" && ["text", "search", "number", "password"].includes(tp))) {
+          return;
+        }
+      }
+      if (e.code === "Space") {
+        e.preventDefault();
+        toggleSweepPlay();
+      } else if (e.code === "ArrowUp") {
+        e.preventDefault();
+        navigateSweepActiveList(-1);
+      } else if (e.code === "ArrowDown") {
+        e.preventDefault();
+        navigateSweepActiveList(1);
+      } else if (e.code === "ArrowLeft") {
+        e.preventDefault();
+        stepSweepFrameDelta(-1);
+      } else if (e.code === "ArrowRight") {
+        e.preventDefault();
+        stepSweepFrameDelta(1);
+      }
+    });
+  }
+
   async function initApp() {
     const payload = await window.pywebview.api.get_initial_payload();
     state._selfTest = Boolean(payload.selfTestMode);
@@ -9469,6 +11664,20 @@
     if (typeof cfg.colorTheme === "string" && AFFINITY_THEMES.some((t) => t.id === cfg.colorTheme)) {
       state.colorTheme = cfg.colorTheme;
     }
+    if (cfg.sweepQuality === "high" || cfg.sweepQuality === "low") {
+      state.sweepQuality = cfg.sweepQuality;
+      sweepState.quality = cfg.sweepQuality;
+    }
+    if (typeof cfg.sweepVolume === "number" && Number.isFinite(cfg.sweepVolume)) {
+      const pct = Math.max(0, Math.min(100, Math.round(cfg.sweepVolume)));
+      sweepState.soundVolume = pct / 100.0;
+      window.ErrSweepsAudio?.setVolume?.(sweepState.soundVolume);
+    }
+    if (typeof cfg.sweepAutoplay === "boolean") sweepState.autoplay = cfg.sweepAutoplay;
+    if (typeof cfg.sweepSoundEnabled === "boolean") sweepState.soundEnabled = cfg.sweepSoundEnabled;
+    if (typeof cfg.sweepBulletVfx === "boolean") sweepState.showBulletVfx = cfg.sweepBulletVfx;
+    if (cfg.sweepAowGrip === "1H" || cfg.sweepAowGrip === "2H") sweepState.aowGrip = cfg.sweepAowGrip;
+    if (cfg.sweepTurnRule === "faster" || cfg.sweepTurnRule === "connect") sweepState.turnRule = cfg.sweepTurnRule;
     if (["bottom-right", "top-right", "bottom-left", "top-left"].includes(cfg.pipCorner)) state.pipCorner = cfg.pipCorner;
     if (["below", "inside"].includes(cfg.pipBossPlacement)) state.pipBossPlacement = cfg.pipBossPlacement;
     if (["weapon", "header", "map"].includes(cfg.pipGripPlacement)) state.pipGripPlacement = cfg.pipGripPlacement;
@@ -9559,6 +11768,7 @@
     bindEquipUiEvents();
     bindMapUiEvents();
     bindPipViewerEvents();
+    bindSweepUiEvents();
     if (window.__syncModSourceUi) window.__syncModSourceUi(false);
     renderFooterPrompts();
     recalculateAndRender();
@@ -9674,9 +11884,11 @@
         };
       },
       clickSecondAffinity() {
-        const rows = document.querySelectorAll("#affPanelBody tr");
+        const rows = Array.from(document.querySelectorAll("#affPanelBody tr"));
         if (rows.length < 2) return null;
-        rows[1].click();
+        const curId = state.inspectedRes ? Number(state.inspectedRes.weapon.id) : null;
+        const target = rows.find((r) => Number(r.dataset.affWid) !== curId) || rows[1];
+        target.click();
         return state.inspectedRes ? state.inspectedRes.weapon.id : null;
       },
       pinTwoAndCompare(widA, widB) {
@@ -11039,6 +13251,420 @@
         this.testV22Features()
           .then((r) => { window.__ERR_V22_RESULT = r; })
           .catch((err) => { window.__ERR_V22_RESULT = { error: String(err) }; });
+      },
+      async testSweepAnalyzer() {
+        const prevView = state.activeView;
+        await switchMainView("sweeps");
+        await ensureSweepsLoaded();
+        const wsVisible = Boolean($("sweepWorkspace") && !$("sweepWorkspace").classList.contains("hidden"));
+        const movesetCnt = Object.keys((sweepState.data && sweepState.data.movesets) || {}).length;
+        const weaponCnt = Object.keys((sweepState.data && sweepState.data.weapons) || {}).length;
+
+        // Check Claymore (3180000 in ERR) 1H R1 -> Turn Left & >= 2f saved, plus 3D WebGL2 & APIs
+        sweepState.selectedBid = "3180000";
+        sweepState.selectedAid = 30000;
+        sweepState.spacing = 0.78;
+        sweepState.showGhost = true;
+        sweepState.viewMode = "3d";
+        sweepState.quality = "low";
+        renderSweepWorkspace();
+        await syncSweep3dScene(true);
+        const clayRes = getSelectedSweepMove();
+        const clayOk = Boolean(
+          clayRes.wep && clayRes.evalRes &&
+          clayRes.evalRes.turnDir === "Left" &&
+          clayRes.evalRes.framesSaved >= 2 &&
+          document.querySelectorAll("#sweepMovesBody tr.sweep-mv-row").length >= 10 &&
+          $("sweepSvg") && $("sweepSvg").querySelectorAll("line, polyline").length >= 5
+        );
+
+        const sk3d = await window.pywebview.api.get_sweep_skeleton_3d();
+        const an3d = clayRes.mv && clayRes.mv.hkx
+          ? await window.pywebview.api.get_sweep_anim_3d(clayRes.mv.hkx)
+          : { ok: false };
+        const mdLow = await window.pywebview.api.get_sweep_models_3d([1100000, 1100100, 1100200, 1100300], 3180000, "low");
+        const mdHigh = await window.pywebview.api.get_sweep_models_3d([2020000, 690100, 690200, 690300], 3180000, "high");
+        const r3dStat = sweepState.renderer3d ? sweepState.renderer3d.getStatus() : { webglReady: false };
+        const da3d = sweepState.renderer3d ? sweepState.renderer3d.getDeadAngle3d() : null;
+        sweepState.renderer3d.setPlaybackContext(
+          clayRes.mv.hitStart ?? clayRes.mv.startupF ?? 0,
+          clayRes.mv,
+          clayRes.evalRes,
+          { turnMode: "preturn" }
+        );
+        const turnHit = sweepState.renderer3d ? sweepState.renderer3d.getHitReactionState() : null;
+        sweepState.renderer3d.setPlaybackContext(
+          clayRes.mv.hitStart ?? clayRes.mv.startupF ?? 0,
+          clayRes.mv,
+          clayRes.evalRes,
+          { turnMode: "straight" }
+        );
+        const clayIconOk = !(state.erUiIcons && state.erUiIcons.count > 0) || getSweepWeaponIconUri(clayRes.wep).startsWith("data:image/");
+        const r1Chain = resolveSweepComboChain(clayRes.ms, 30000);
+        const r2Chain = resolveSweepComboChain(clayRes.ms, 30500);
+        const chainOk = Boolean(
+          $("sweepChainBtn") &&
+          r1Chain.aids.length >= 3 &&
+          r2Chain.aids.length === 2
+        );
+        // Test Up/Down arrow navigation in right moves list & left weapon list
+        sweepState.focusedList = "right";
+        const aidBeforeNav = sweepState.selectedAid;
+        const navDownOk = navigateSweepActiveList(1) && sweepState.selectedAid !== aidBeforeNav;
+        const navUpOk = navigateSweepActiveList(-1) && sweepState.selectedAid === aidBeforeNav;
+        sweepState.focusedList = "left";
+        const bidBeforeNav = sweepState.selectedBid;
+        const navLeftDownOk = navigateSweepActiveList(1) && sweepState.selectedBid !== bidBeforeNav;
+        const navLeftUpOk = navigateSweepActiveList(-1) && sweepState.selectedBid === bidBeforeNav;
+        const arrowNavOk = Boolean(navDownOk && navUpOk && navLeftDownOk && navLeftUpOk);
+        // Restore Claymore & check an ERR-custom weapon (Gracebound Greataxe 23160000) loads a real FLVER model
+        sweepState.selectedBid = "3180000";
+        sweepState.selectedAid = 30000;
+        const mdErrCustom = await window.pywebview.api.get_sweep_models_3d([1100000, 1100100, 1100200, 1100300], 23160000, "high");
+        const resolvePartTex = (md, p, kf, uf) => (p && ((md?.textures && p[kf] && md.textures[p[kf]]) || p[uf])) || "";
+        const errCustomWepOk = !mdErrCustom.hasGameFiles || Boolean(
+          mdErrCustom.ok && mdErrCustom.weaponPart && mdErrCustom.weaponPart.triCount > 200 &&
+          resolvePartTex(mdErrCustom, mdErrCustom.weaponPart, "texKey", "texDataUrl").startsWith("data:image/webp;base64,")
+        );
+        const hasGameTexOk = !mdLow.hasGameFiles || (
+          mdLow.weaponPart && mdLow.weaponPart.triCount > 0 &&
+          resolvePartTex(mdLow, mdLow.weaponPart, "texKey", "texDataUrl").startsWith("data:image/webp;base64,") &&
+          resolvePartTex(mdHigh, mdHigh.weaponPart, "nmKey", "nmDataUrl").startsWith("data:image/jpeg;base64,") &&
+          Array.isArray(mdHigh.enemyParts) && mdHigh.enemyParts.length >= 4 &&
+          resolvePartTex(mdHigh, mdHigh.characterParts?.[0], "nmKey", "nmDataUrl").startsWith("data:image/jpeg;base64,") &&
+          mdLow.characterParts.some((p) => p.slot === "face") &&
+          !mdHigh.characterParts.some((p) => p.slot === "face") &&
+          mdHigh.characterParts.some((p) => Boolean(p.detailNrmKey || p.detailAlbKey)) &&
+          (mdHigh.stats?.triCount || 0) >= 40000 &&
+          (mdHigh.stats?.maxTexPx || 0) >= 2048
+        );
+        const view3dOk = Boolean(
+          sk3d && sk3d.ok && Array.isArray(sk3d.bones) && sk3d.bones.length === 65 &&
+          typeof sk3d.idleFrameB64 === "string" && sk3d.idleFrameB64.length > 100 &&
+          sk3d.reactionMap && Object.keys(sk3d.reactionMap).length >= 10 &&
+          sk3d.reactionData && Object.keys(sk3d.reactionData).length >= 8 &&
+          an3d && an3d.ok && an3d.frameCount >= 20 &&
+          clayRes.mv && clayRes.mv.dmgLv !== undefined &&
+          mdLow && mdLow.ok && mdHigh && mdHigh.ok &&
+          clayIconOk && hasGameTexOk && errCustomWepOk && chainOk && arrowNavOk &&
+          da3d && Array.isArray(da3d.rawSegs) && da3d.rawSegs.length > 0 &&
+          Array.isArray(da3d.ghostSegs) && da3d.ghostSegs.length > 0 &&
+          turnHit && turnHit.firstHitF !== null && Math.abs(turnHit.curYawDeg) > 0 &&
+          Boolean(window.ErrSweepsAudio) &&
+          Boolean($("sweep3dLegend")) && Boolean($("sweep3dStunBadge")) && Boolean($("sweepTurnPreviewGroup")) && Boolean($("sweepSoundToggleCb")) &&
+          r3dStat.webglReady && r3dStat.boneCount === 65
+        );
+
+        // Check Estoc (5000000) 1H R1 -> Straight & <= 1f saved + 2D toggle
+        sweepState.viewMode = "2d";
+        sweepState.selectedBid = "5000000";
+        sweepState.selectedAid = 30000;
+        renderSweepWorkspace();
+        const estocRes = getSelectedSweepMove();
+        const estocOk = Boolean(
+          estocRes.wep && estocRes.evalRes &&
+          estocRes.evalRes.turnDir === "Straight" &&
+          estocRes.evalRes.framesSaved <= 1 &&
+          !$("sweepSvg").classList.contains("hidden")
+        );
+        sweepState.viewMode = "3d";
+        syncSweepViewVisibility();
+
+        // Leaderboard mode + AoW strict restriction check + custom animation + real ER audio + spacing switch
+        const tabLabelOk = ($("tabSweepBtn")?.querySelector("span")?.textContent || "").trim() === "Hitboxes";
+        const kgsWep = sweepState.data?.weapons?.["3040000"];
+        const kgsMs = kgsWep ? sweepState.data?.movesets?.[kgsWep.mk] : null;
+        const kgsMv = kgsMs?.moves?.find((m) => m.aid === 32000);
+        const customMovesetOk = Boolean(
+          kgsMv &&
+          kgsMv.hkx === "a128_032000.hkx" &&
+          Number(kgsMv.cancelF || 0) > 0 &&
+          Number(kgsMv.blendF || 0) >= 6
+        );
+        const aowCnt = Object.keys((sweepState.data && sweepState.data.ashesOfWar) || {}).length;
+        $("sweepModeAowBtn")?.click();
+        sweepState.selectedAowId = "114";
+        sweepState.selectedAid = null;
+        renderSweepWorkspace();
+        const aowOpts = Array.from(document.querySelectorAll("#sweepAowWeaponSel option"));
+        const unsheatheRestrictOk = Boolean(
+          sweepState.mode === "aow" &&
+          aowOpts.length >= 3 &&
+          aowOpts.every((opt) => {
+            const cw = sweepState.data?.weapons?.[opt.value];
+            return cw && cw.wtId === 13;
+          })
+        );
+        const sfxReq = [
+          "Play_c102360000",
+          "Play_c102560000",
+          "Hit:cut:iron:flesh",
+          "Hit:pierce:iron:flesh",
+          "Hit:blow:iron:flesh",
+        ];
+        const sfxRes = window.pywebview?.api?.get_sweep_sfx_pack
+          ? await window.pywebview.api.get_sweep_sfx_pack(sfxReq)
+          : { ok: false, hasGameFiles: false };
+        const sfxLayers = sfxRes?.layers || {};
+        const sfxOk = Boolean(
+          sfxRes &&
+          sfxRes.ok &&
+          (!sfxRes.hasGameFiles || (
+            String(sfxRes.sounds?.Play_c102560000 || "").startsWith("data:audio/ogg;base64,") &&
+            Array.isArray(sfxLayers.Play_c102360000) && sfxLayers.Play_c102360000.length >= 2 &&
+            Array.isArray(sfxLayers["Hit:cut:iron:flesh"]) && sfxLayers["Hit:cut:iron:flesh"].length === 3 &&
+            Array.isArray(sfxLayers["Hit:pierce:iron:flesh"]) && sfxLayers["Hit:pierce:iron:flesh"].length === 3 &&
+            Array.isArray(sfxLayers["Hit:blow:iron:flesh"]) && sfxLayers["Hit:blow:iron:flesh"].length === 3 &&
+            sfxLayers["Hit:cut:iron:flesh"][2] !== sfxLayers["Hit:pierce:iron:flesh"][2] &&
+            sfxLayers["Hit:blow:iron:flesh"][0] !== sfxLayers["Hit:cut:iron:flesh"][0]
+          ))
+        );
+
+        // Verify AoW 1H/2H selector persists across AoWs & never gives 2 weapons to non-paired weapons
+        const prevTestAowGrip = sweepState.aowGrip;
+        const prevTestAowWep = sweepState.aowWeaponBid;
+        const prevTestAowId = sweepState.selectedAowId;
+        const prevTestQ = sweepState.quality;
+        sweepState.quality = "low";
+        sweepState.selectedAowId = "100";
+        sweepState.selectedAid = null;
+        sweepState.aowGrip = "2H";
+        const lcAow = getSelectedSweepAow();
+        const lcComp = lcAow ? getCompatibleWeaponsForAow(lcAow) : [];
+        const pairedLc = lcComp.find(([, w]) => Boolean(w && w.paired));
+        const singleLc = lcComp.find(([bid, w]) => w && !w.paired && bid === "3180000") || lcComp.find(([, w]) => w && !w.paired);
+        let aowGripOk = false;
+        let aowGripDetail = null;
+        if (pairedLc && singleLc) {
+          const tick = () => new Promise((res) => setTimeout(res, 5));
+          sweepState.aowWeaponBid = pairedLc[0];
+          renderSweepWorkspace();
+          await tick();
+          const p2hLeft = Boolean(sweepState.renderer3d?._shouldShowLeftWeapon?.());
+          const p2hFramesL = Boolean(getSelectedSweepMove().evalRes?.framesL);
+          const btn1h = document.querySelector('#sweepAowGripGroup [data-aow-grip="1H"]');
+          const btn2h = document.querySelector('#sweepAowGripGroup [data-aow-grip="2H"]');
+          btn1h?.click();
+          await tick();
+          const p1hState = sweepState.aowGrip === "1H" && Boolean(btn1h?.classList.contains("active")) && !btn2h?.classList.contains("active");
+          const p1hLeft = Boolean(sweepState.renderer3d?._shouldShowLeftWeapon?.());
+          const p1hFramesL = Boolean(getSelectedSweepMove().evalRes?.framesL);
+          sweepState.selectedAowId = "101";
+          sweepState.selectedAid = null;
+          renderSweepWorkspace();
+          await tick();
+          const persistsAcrossAow = sweepState.aowGrip === "1H" && Boolean(document.querySelector('#sweepAowGripGroup [data-aow-grip="1H"]')?.classList.contains("active"));
+          btn2h?.click();
+          await tick();
+          sweepState.selectedAowId = "100";
+          sweepState.selectedAid = null;
+          renderSweepWorkspace();
+          await tick();
+          if ($("sweepAowWeaponSel")) {
+            $("sweepAowWeaponSel").value = singleLc[0];
+            $("sweepAowWeaponSel").dispatchEvent(new Event("change"));
+          }
+          await tick();
+          const single2hLeft = Boolean(sweepState.renderer3d?._shouldShowLeftWeapon?.());
+          const single2hFramesL = Boolean(getSelectedSweepMove().evalRes?.framesL);
+          aowGripOk = Boolean(p2hLeft && p2hFramesL && p1hState && !p1hLeft && !p1hFramesL && persistsAcrossAow && !single2hLeft && !single2hFramesL);
+          aowGripDetail = { p2hLeft, p2hFramesL, p1hState, p1hLeft, p1hFramesL, persistsAcrossAow, single2hLeft, single2hFramesL };
+        }
+        sweepState.quality = prevTestQ;
+        sweepState.aowGrip = prevTestAowGrip;
+        sweepState.aowWeaponBid = prevTestAowWep;
+        sweepState.selectedAowId = prevTestAowId;
+        sweepState.selectedAid = null;
+        renderSweepWorkspace();
+
+        $("sweepModeLeaderBtn")?.click();
+        const leaderOk = Boolean(
+          sweepState.mode === "leader" &&
+          document.querySelectorAll("#sweepWeaponList .sweep-w-row").length >= 10
+        );
+        $("sweepModeWeaponsBtn")?.click();
+        if ($("sweepDistSel")) {
+          $("sweepDistSel").value = "0.60";
+          $("sweepDistSel").dispatchEvent(new Event("change"));
+        }
+        const closeSpacingOk = Math.abs(sweepState.spacing - 0.60) < 1e-4;
+        if ($("sweepDistSel")) {
+          $("sweepDistSel").value = "0.78";
+          $("sweepDistSel").dispatchEvent(new Event("change"));
+        }
+
+        await switchMainView(prevView);
+        return {
+          ok: wsVisible && movesetCnt >= 35 && weaponCnt >= 180 && aowCnt >= 150 && tabLabelOk && customMovesetOk && unsheatheRestrictOk && aowGripOk && sfxOk && clayOk && view3dOk && estocOk && leaderOk && closeSpacingOk,
+          wsVisible,
+          tabLabelOk,
+          movesetCnt,
+          weaponCnt,
+          aowCnt,
+          customMovesetOk,
+          unsheatheRestrictOk,
+          aowGripOk,
+          aowGripDetail,
+          volDefaultPct: $("sweepVolumeRng")?.value || null,
+          volAudio: window.ErrSweepsAudio?.getVolume?.() ?? null,
+          sfxOk,
+          clayOk,
+          view3dOk,
+          chainOk,
+          arrowNavOk,
+          navDownOk,
+          navUpOk,
+          navLeftDownOk,
+          navLeftUpOk,
+          errCustomWepOk,
+          errCustomTris: mdErrCustom?.weaponPart?.triCount || 0,
+          hasGameTexOk,
+          da3dGhostLen: da3d?.ghostSegs?.length || 0,
+          turnHitF: turnHit?.firstHitF ?? null,
+          turnHitYaw: turnHit?.curYawDeg ?? null,
+          estocOk,
+          leaderOk,
+          closeSpacingOk,
+          r3dStat,
+        };
+      },
+      startSweepTest() {
+        window.__ERR_SWEEP_RESULT = null;
+        this.testSweepAnalyzer()
+          .then((r) => { window.__ERR_SWEEP_RESULT = r; })
+          .catch((err) => { window.__ERR_SWEEP_RESULT = { error: String(err) }; });
+      },
+      startTurnAndBulletProbe() {
+        window.__ERR_BULLET_PROBE = null;
+        (async () => {
+          const prevView = state.activeView;
+          const prevQ = sweepState.quality;
+          sweepState.quality = "low";
+          await switchMainView("sweeps");
+          await ensureSweepsLoaded();
+          await ensureSweepSkeleton3d();
+          const r = ensureSweep3dRenderer();
+          if (!r || !sweepState.data) return { ok: false, error: "renderer or data missing" };
+
+          const samples = [];
+          const bids = ["3180000", "5000000", "9000000", "4020000", "21510000"];
+          for (const bid of bids) {
+            const w = sweepState.data.weapons?.[bid];
+            const ms = w ? sweepState.data.movesets?.[w.mk] : null;
+            if (!ms || !ms.moves) continue;
+            for (const mv of ms.moves.slice(0, 3)) samples.push({ w, ms, mv });
+          }
+          const aowByName = (nm) => Object.values(sweepState.data.ashesOfWar || {}).find((a) => String(a.name || "").toLowerCase().includes(nm));
+          for (const nm of ["lion's claw", "storm blade", "thunderbolt", "sacred blade"]) {
+            const a = aowByName(nm);
+            if (a && a.moves?.length) {
+              const comp = getCompatibleWeaponsForAow(a);
+              if (comp.length) samples.push({ w: comp[0][1], ms: a, mv: a.moves[0], aow: a });
+            }
+          }
+
+          let checkedMoves = 0;
+          let turnedChecked = 0;
+          const turnFailures = [];
+          for (const s of samples) {
+            if (!s.mv.hkx) continue;
+            if (!sweepState.animCache[s.mv.hkx] && window.pywebview?.api?.get_sweep_anim_3d) {
+              const ar = await window.pywebview.api.get_sweep_anim_3d(s.mv.hkx);
+              if (ar && ar.ok) sweepState.animCache[s.mv.hkx] = ar;
+            }
+            const clip = sweepState.animCache[s.mv.hkx];
+            if (!clip) continue;
+            checkedMoves++;
+            const ev = evaluateMoveDeadAngle(s.mv, s.w.len, s.ms.refLen || 1.2, 0.78, shouldUseLeftBlade(s.w, s.mv, Boolean(s.aow)));
+            r.setAnimationClip(clip);
+            for (const rule of ["faster", "connect"]) {
+              for (const tMode of ["turn", "preturn"]) {
+                r.setPlaybackContext(0, s.mv, ev, {
+                  pairedWeapon: Boolean(s.w.paired),
+                  isAowMode: Boolean(s.aow),
+                  aowGrip: "2H",
+                  turnMode: tMode,
+                  turnRule: rule,
+                  previewTurn: true,
+                  showBulletVfx: true,
+                });
+                const da = r.getDeadAngle3d();
+                if (da.framesSaved > 0 || da.missRecovery) {
+                  turnedChecked++;
+                  const scan = r._scanFirst3dHit();
+                  if (scan.firstHitF === null || scan.firstHitF !== da.bestHitF || (da.straightHitF !== null && scan.firstHitF > da.straightHitF)) {
+                    turnFailures.push({ move: s.mv.label, wep: s.w.name, rule, tMode, daBestF: da.bestHitF, daStraightF: da.straightHitF, scanFirstF: scan.firstHitF });
+                  }
+                }
+              }
+            }
+          }
+
+          // Check bullet simulation + hybrid VFX pack across Storm Blade, Thunderbolt, Sacred Blade, Claws of Night
+          const bulletChecks = [];
+          const reqM = new Set();
+          const reqT = new Set();
+          const vMeta = sweepState.data.vfxMeta || {};
+          const addStems = (b) => {
+            for (const sid of [b.sfxB, b.sfxH]) {
+              const vm = sid ? vMeta[String(sid)] : null;
+              if (vm?.mesh) reqM.add(vm.mesh);
+              if (vm?.tex) reqT.add(vm.tex);
+            }
+            if (b.hitChild) addStems(b.hitChild);
+          };
+          const bulletTargets = [];
+          for (const nm of ["storm blade", "thunderbolt", "sacred blade"]) {
+            const a = aowByName(nm);
+            const bm = a?.moves?.find((m) => m.bullets?.length);
+            const comp = a ? getCompatibleWeaponsForAow(a) : [];
+            if (bm && comp.length) bulletTargets.push({ name: a.name, w: comp[0][1], ms: a, mv: bm, isAow: true });
+          }
+          const cnW = sweepState.data.weapons?.["22500000"];
+          const cnMs = cnW ? sweepState.data.movesets?.[cnW.mk] : null;
+          const cnBm = cnMs?.moves?.find((m) => m.bullets?.length);
+          if (cnW && cnBm) bulletTargets.push({ name: cnW.name + " " + cnBm.label, w: cnW, ms: cnMs, mv: cnBm, isAow: false });
+
+          for (const bt of bulletTargets) {
+            if (!sweepState.animCache[bt.mv.hkx] && window.pywebview?.api?.get_sweep_anim_3d) {
+              const ar = await window.pywebview.api.get_sweep_anim_3d(bt.mv.hkx);
+              if (ar && ar.ok) sweepState.animCache[bt.mv.hkx] = ar;
+            }
+            const clip = sweepState.animCache[bt.mv.hkx];
+            if (!clip) continue;
+            const ev = evaluateMoveDeadAngle(bt.mv, bt.w.len, bt.ms.refLen || 1.2, 0.78, shouldUseLeftBlade(bt.w, bt.mv, bt.isAow));
+            r.setAnimationClip(clip);
+            r.setPlaybackContext(bt.mv.bullets[0].spawnF || 0, bt.mv, ev, {
+              pairedWeapon: Boolean(bt.w.paired),
+              isAowMode: bt.isAow,
+              aowGrip: "2H",
+              turnMode: "straight",
+              turnRule: "faster",
+              showBulletVfx: true,
+            });
+            const simEnd = r._simulateBulletsAt(bt.mv.totalF || 120);
+            bt.mv.bullets.forEach(addStems);
+            bulletChecks.push({ name: bt.name, bulletOnly: Boolean(bt.mv.bulletOnly), spawns: bt.mv.bullets.length, hitCount: simEnd.hitEvents.length, dTarget: ev.dTarget, trail0: simEnd.trails?.[0]?.pts?.slice(0, 5) || [] });
+          }
+          const vfxPack = await window.pywebview.api.get_sweep_vfx_pack(Array.from(reqM), Array.from(reqT));
+          if (vfxPack && vfxPack.ok) r.addVfxAssets(vfxPack);
+
+          sweepState.quality = prevQ;
+          await switchMainView(prevView);
+          const allBulletsHit = bulletChecks.length >= 4 && bulletChecks.every((b) => b.hitCount > 0);
+          const vfxOk = Boolean(vfxPack && vfxPack.ok && (!vfxPack.hasGameFiles || (Object.keys(vfxPack.textures || {}).length > 0 && Object.keys(vfxPack.meshes || {}).length >= 0)));
+          return {
+            ok: checkedMoves >= 12 && turnFailures.length === 0 && allBulletsHit && vfxOk && window.__JS_ERRORS.length === 0,
+            checkedMoves,
+            turnedChecked,
+            turnFailures,
+            bulletChecks,
+            vfxLoaded: { hasGameFiles: Boolean(vfxPack?.hasGameFiles), meshes: Object.keys(vfxPack?.meshes || {}).length, texs: Object.keys(vfxPack?.textures || {}).length },
+            jsErrors: window.__JS_ERRORS.slice(),
+          };
+        })()
+          .then((res) => { window.__ERR_BULLET_PROBE = res; })
+          .catch((err) => { window.__ERR_BULLET_PROBE = { error: String(err) }; });
       },
     };
 

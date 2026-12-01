@@ -191,6 +191,7 @@ def main():
     goods_param = load_param(reg, defs_dir, "equipparamgoods.param", "EquipParamGoods.xml")
     beh_param = load_param(reg, defs_dir, "behaviorparam_pc.param", "BehaviorParam.xml")
     atk_param = load_param(reg, defs_dir, "atkparam_pc.param", "AtkParam.xml")
+    gem_param = load_param(reg, defs_dir, "equipparamgem.param", "EquipParamGem.xml")
     weapon_names, arts_names, prot_names, acc_names, goods_names, menu_texts = load_texts(args.err_mod)
 
     grade_table = []
@@ -573,6 +574,12 @@ def main():
             ]
         greases.append({"id": gid, "name": nm, "flat": flat, "rate": rate, "status": st_vals})
 
+    gems = {}
+    for r in gem_param.Rows:
+        sa_id = int(r["swordArtsParamId"].Value)
+        if sa_id > 0 and sa_id in arts_names:
+            gems[str(int(r.ID))] = arts_names[sa_id]
+
     payload = {
         "mod": args.mod_label,
         "weaponTypes": {str(k): v for k, v in sorted(weapon_types.items())},
@@ -586,6 +593,7 @@ def main():
         "armors": armors,
         "talismans": talismans,
         "greases": greases,
+        "gems": gems,
     }
 
     with gzip.open(out_path, "wt", encoding="utf-8") as fh:
@@ -596,7 +604,7 @@ def main():
         f"Extracted {len(weapons)} weapons ({len(infusable_bases)} infusable bases, "
         f"{len(payload['affinities'])} affinities, {len(weapon_types)} weaponTypes, "
         f"{len(armors)} armors, {len(talismans)} talismans, {len(greases)} greases, "
-        f"{len(reinforce)} reinforce, {len(ccg)} ccg, {len(aec)} aec, {len(sp_status)} spStatus)"
+        f"{len(gems)} gems, {len(reinforce)} reinforce, {len(ccg)} ccg, {len(aec)} aec, {len(sp_status)} spStatus)"
     )
     print(f"Wrote {out_path} ({sz:,} bytes)")
 

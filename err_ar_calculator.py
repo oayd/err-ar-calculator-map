@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,13 +20,16 @@ from typing import Any, Dict, List, Optional, Set
 import webview
 
 import ar_engine
+import er_3d_model_extractor
+import er_sfx_extractor
 import er_ui_asset_extractor
+import er_vfx_extractor
 import game_map_extractor
 import memory_reader
 import regulation_extractor
 import save_reader
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 GITHUB_REPO = "oayd/err-ar-calculator-map"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -198,7 +202,9 @@ def resource_icon_path() -> Optional[str]:
 
 
 def resource_ui_dir() -> str:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    meipass = getattr(sys, "_MEIPASS", app_base_dir())
+    order = (meipass, app_base_dir()) if getattr(sys, "frozen", False) else (app_base_dir(), meipass)
+    for base in order:
         candidate = os.path.join(base, "ui")
         if os.path.isdir(candidate):
             return candidate
@@ -228,6 +234,22 @@ def map_icons_path() -> Optional[str]:
 def buff_icons_path() -> Optional[str]:
     for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
         candidate = os.path.join(base, "err_buff_icons.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def moveset_sweeps_path() -> Optional[str]:
+    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+        candidate = os.path.join(base, "err_moveset_sweeps.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def moveset_anims3d_path() -> Optional[str]:
+    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+        candidate = os.path.join(base, "err_moveset_anims3d.bin.gz")
         if os.path.exists(candidate):
             return candidate
     return None
@@ -302,13 +324,19 @@ def build_inlined_html() -> str:
         html = fh.read()
     with open(os.path.join(ui_dir, "styles.css"), "r", encoding="utf-8") as fh:
         css = fh.read()
+    sweeps3d_p = os.path.join(ui_dir, "sweeps3d.js")
+    sweeps3d_js = ""
+    if os.path.isfile(sweeps3d_p):
+        with open(sweeps3d_p, "r", encoding="utf-8") as fh:
+            sweeps3d_js = fh.read().replace("</script", "<\\/script")
     with open(os.path.join(ui_dir, "app.js"), "r", encoding="utf-8") as fh:
         js = fh.read().replace("</script", "<\\/script")
 
     html = html.replace("<!-- INJECT_CSS -->", f"<style>\n{css}\n</style>", 1)
+    s3d_tag = f"<script>\n{sweeps3d_js}\n</script>\n" if sweeps3d_js else ""
     html = html.replace(
         "<!-- INJECT_JS -->",
-        f"<script>window.__ER_MENU_ASSETS = window.__ER_MENU_ASSETS || {{}};</script>\n<script>\n{js}\n</script>",
+        f"<script>window.__ER_MENU_ASSETS = window.__ER_MENU_ASSETS || {{}};</script>\n{s3d_tag}<script>\n{js}\n</script>",
         1,
     )
     return html
@@ -578,6 +606,7 @@ class CalculatorApi:
     def __init__(self, self_test_mode: bool = False):
         self._self_test_mode = self_test_mode
         self._window: Optional[webview.Window] = None
+        self._settings_lock = threading.Lock()
         cfg0 = self._load_settings()
         self._data = load_weapon_data(cfg0)
         self._known_weapon_ids = set(self._data["_byId"].keys())
@@ -595,6 +624,9 @@ class CalculatorApi:
         self._map_data: Optional[Dict[str, Any]] = None
         self._map_icons: Optional[Dict[str, str]] = None
         self._buff_icons: Optional[Dict[str, Any]] = None
+        self._moveset_sweeps: Optional[Dict[str, Any]] = None
+        self._anims3d_cache: Optional[Dict[str, Any]] = None
+        self._anims3d_lock = threading.Lock()
         self._er_ui_icons: Optional[Dict[str, Any]] = None
         self._regulation_path: str = str(cfg0.get("regulationPath") or "").strip()
         self._flag_bst: Dict[int, int] = {}
@@ -727,8 +759,9 @@ class CalculatorApi:
         if not os.path.exists(path):
             return {}
         try:
-            with open(path, "r", encoding="utf-8") as fh:
-                return json.load(fh)
+            with self._settings_lock:
+                with open(path, "r", encoding="utf-8") as fh:
+                    return json.load(fh)
         except Exception:
             return {}
 
@@ -746,11 +779,233 @@ class CalculatorApi:
         self._buff_icons = {"icons": {}, "iconMap": {}, "spMeta": {}}
         return self._buff_icons
 
+    def get_moveset_sweeps(self) -> Dict[str, Any]:
+        if self._moveset_sweeps is not None:
+            return self._moveset_sweeps
+        p = moveset_sweeps_path()
+        if p:
+            try:
+                with gzip.open(p, "rt", encoding="utf-8") as fh:
+                    self._moveset_sweeps = json.load(fh)
+                    return self._moveset_sweeps
+            except Exception:
+                pass
+        self._moveset_sweeps = {"version": 1, "movesets": {}, "weapons": {}}
+        return self._moveset_sweeps
+
+    def _ensure_anims3d_loaded(self) -> Optional[Dict[str, Any]]:
+        with self._anims3d_lock:
+            if self._anims3d_cache is not None:
+                return self._anims3d_cache
+        p = moveset_anims3d_path()
+        if not p:
+            return None
+        try:
+            with gzip.open(p, "rb") as fh:
+                raw = fh.read()
+            if len(raw) < 8 or raw[:4] not in (b"ERA3", b"ERA4"):
+                return None
+            hdr_len = struct.unpack_from("<I", raw, 4)[0]
+            hdr = json.loads(raw[8 : 8 + hdr_len].decode("utf-8"))
+            blob = memoryview(raw)[8 + hdr_len :]
+            bones = hdr.get("bones") or []
+            trans_idx = hdr.get("transBoneIndices") or []
+            quat_fmt = "i16" if (raw[:4] == b"ERA4" or hdr.get("quatFmt") == "i16") else "i8"
+            q_bytes = 8 if quat_fmt == "i16" else 4
+            stride = len(bones) * q_bytes + len(trans_idx) * 6
+            cache = {
+                "hdr": hdr,
+                "blob": blob,
+                "stride": stride,
+                "quatFmt": quat_fmt,
+                "boneMap": {str(nm): i for i, nm in enumerate(bones)},
+            }
+            with self._anims3d_lock:
+                self._anims3d_cache = cache
+            return cache
+        except Exception:
+            return None
+
+    def get_sweep_skeleton_3d(self) -> Dict[str, Any]:
+        c = self._ensure_anims3d_loaded()
+        if not c:
+            return {"ok": False, "error": "3D animations archive not available."}
+        h = c["hdr"]
+        clips = h.get("clips") or {}
+        idle_pref = str(h.get("idleClip") or "a000_000000.hkx")
+        idle_key = idle_pref if idle_pref in clips else next(
+            (k for k in ("a020_030000.hkx", "a025_030000.hkx") if k in clips),
+            next(iter(clips), None),
+        )
+        idle_b64 = ""
+        if idle_key:
+            off = int(clips[idle_key][0])
+            idle_b64 = base64.b64encode(bytes(c["blob"][off : off + c["stride"]])).decode("ascii")
+
+        reaction_map = h.get("reactionClips") or {}
+        reaction_data: Dict[str, Any] = {}
+        for r_hkx in sorted(set(str(v) for v in reaction_map.values() if v)):
+            clip = clips.get(r_hkx)
+            if clip and len(clip) >= 4:
+                off, fcnt, fps, tot60 = int(clip[0]), int(clip[1]), int(clip[2]), int(clip[3])
+                nbytes = fcnt * c["stride"]
+                chunk = bytes(c["blob"][off : off + nbytes])
+                reaction_data[r_hkx] = {
+                    "hkx": r_hkx,
+                    "frameCount": fcnt,
+                    "fps": fps,
+                    "total60Frames": tot60,
+                    "quatFmt": c["quatFmt"],
+                    "dataB64": base64.b64encode(chunk).decode("ascii"),
+                }
+
+        return {
+            "ok": True,
+            "bones": h["bones"],
+            "parents": h["parents"],
+            "refTrans": h["refTrans"],
+            "refRot": h["refRot"],
+            "transBoneIndices": h["transBoneIndices"],
+            "quatFmt": c["quatFmt"],
+            "idleFrameB64": idle_b64,
+            "reactionMap": reaction_map,
+            "reactionData": reaction_data,
+        }
+
+    def get_sweep_anim_3d(self, hkx_key: str) -> Dict[str, Any]:
+        c = self._ensure_anims3d_loaded()
+        if not c:
+            return {"ok": False, "error": "3D animations archive not available."}
+        clip = (c["hdr"].get("clips") or {}).get(str(hkx_key or ""))
+        if not clip or len(clip) < 4:
+            return {"ok": False, "error": f"Clip not found: {hkx_key}"}
+        off, fcnt, fps, tot60 = int(clip[0]), int(clip[1]), int(clip[2]), int(clip[3])
+        nbytes = fcnt * c["stride"]
+        chunk = bytes(c["blob"][off : off + nbytes])
+        return {
+            "ok": True,
+            "hkx": str(hkx_key),
+            "frameCount": fcnt,
+            "fps": fps,
+            "total60Frames": tot60,
+            "quatFmt": c["quatFmt"],
+            "dataB64": base64.b64encode(chunk).decode("ascii"),
+        }
+
+    def get_sweep_models_3d(
+        self,
+        armor_ids: Optional[List[Any]] = None,
+        weapon_base_id: int = 0,
+        quality: str = "low",
+    ) -> Dict[str, Any]:
+        q = "high" if str(quality).lower() == "high" else "low"
+        skel = self._ensure_anims3d_loaded()
+        if not skel:
+            return {"ok": False, "hasGameFiles": False, "quality": q, "error": "Skeleton not loaded."}
+        bone_map = skel["boneMap"]
+        sweeps = self.get_moveset_sweeps()
+        wep_models = sweeps.get("weaponModels") or {}
+        arm_models = sweeps.get("armorModels") or {}
+
+        running_info = memory_reader.detect_running_game_regulation()
+        reg_p = self._regulation_path if (self._regulation_path and os.path.isfile(self._regulation_path)) else running_info.get("regulationPath")
+        mdir = os.path.dirname(reg_p) if reg_p else running_info.get("modDir")
+        gdir = running_info.get("gameDir") or game_map_extractor.detect_elden_ring_game_dir()
+        err_parts_dir = er_3d_model_extractor.detect_err_parts_dir(gdir, reg_path=reg_p, mod_dir=mdir)
+        if not gdir and not err_parts_dir:
+            return {
+                "ok": True,
+                "hasGameFiles": False,
+                "quality": q,
+                "characterParts": [],
+                "weaponPart": None,
+            }
+
+        try:
+            clean_armor = [int(x) if x is not None and str(x).isdigit() else None for x in (armor_ids or [])[:4]]
+            while len(clean_armor) < 4:
+                clean_armor.append(None)
+            char_parts = er_3d_model_extractor.load_character_meshes(
+                gdir, err_parts_dir, clean_armor, arm_models, bone_map, quality=q
+            )
+            enemy_parts = er_3d_model_extractor.load_character_meshes(
+                gdir, err_parts_dir, clean_armor, arm_models, bone_map, quality="low"
+            ) if q == "high" else None
+            w_mid = int(wep_models.get(str(int(weapon_base_id or 0)), 0))
+            w_part = er_3d_model_extractor.load_weapon_mesh(
+                gdir, err_parts_dir, w_mid, bone_map, quality=q
+            ) if w_mid > 0 else None
+            w_extra = w_part.pop("extraParts", None) if isinstance(w_part, dict) else None
+            wep_list = ([w_part] if w_part else []) + (w_extra or [])
+            total_tris = sum(int(p.get("triCount", 0)) for p in char_parts) + sum(int(p.get("triCount", 0)) for p in wep_list)
+            total_verts = sum(int(p.get("vertCount", 0)) for p in char_parts) + sum(int(p.get("vertCount", 0)) for p in wep_list)
+            max_tex_px = max([int(p.get("texPx", 0)) for p in char_parts + wep_list] or [0])
+            lods = sorted({str(p.get("lodUsed", "")) for p in char_parts if p.get("lodUsed")})
+            textures = er_3d_model_extractor.pack_shared_textures(char_parts, enemy_parts or [], wep_list)
+            return {
+                "ok": True,
+                "hasGameFiles": True,
+                "quality": q,
+                "textures": textures,
+                "characterParts": char_parts,
+                "enemyParts": enemy_parts,
+                "weaponPart": w_part,
+                "weaponExtraParts": w_extra or [],
+                "stats": {
+                    "triCount": total_tris,
+                    "vertCount": total_verts,
+                    "partCount": len(char_parts) + len(wep_list),
+                    "maxTexPx": max_tex_px,
+                    "lodLabel": lods[0] if lods else "",
+                },
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "hasGameFiles": bool(gdir or err_parts_dir),
+                "quality": q,
+                "characterParts": [],
+                "weaponPart": None,
+                "error": str(exc),
+            }
+
+    def get_sweep_sfx_pack(self, event_names: Optional[List[str]] = None) -> Dict[str, Any]:
+        running_info = memory_reader.detect_running_game_regulation()
+        reg_p = self._regulation_path if (self._regulation_path and os.path.isfile(self._regulation_path)) else running_info.get("regulationPath")
+        mdir = os.path.dirname(reg_p) if reg_p else running_info.get("modDir")
+        gdir = running_info.get("gameDir") or game_map_extractor.detect_elden_ring_game_dir()
+        err_parts_dir = er_3d_model_extractor.detect_err_parts_dir(gdir, reg_path=reg_p, mod_dir=mdir)
+        err_sd_dir = os.path.join(os.path.dirname(err_parts_dir), "sd") if err_parts_dir else None
+        if err_sd_dir and not os.path.isdir(err_sd_dir):
+            err_sd_dir = None
+        return er_sfx_extractor.extract_sfx_pack(gdir, list(event_names or []), err_sd_dir=err_sd_dir)
+
+    def get_sweep_vfx_pack(
+        self,
+        mesh_stems: Optional[List[str]] = None,
+        tex_stems: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        running_info = memory_reader.detect_running_game_regulation()
+        reg_p = self._regulation_path if (self._regulation_path and os.path.isfile(self._regulation_path)) else running_info.get("regulationPath")
+        mdir = os.path.dirname(reg_p) if reg_p else running_info.get("modDir")
+        gdir = running_info.get("gameDir") or game_map_extractor.detect_elden_ring_game_dir()
+        err_parts_dir = er_3d_model_extractor.detect_err_parts_dir(gdir, reg_path=reg_p, mod_dir=mdir)
+        err_sfx_dir = os.path.join(os.path.dirname(err_parts_dir), "sfx") if err_parts_dir else None
+        if err_sfx_dir and not os.path.isdir(err_sfx_dir):
+            err_sfx_dir = None
+        return er_vfx_extractor.extract_vfx_pack(
+            gdir,
+            list(mesh_stems or []),
+            list(tex_stems or []),
+            err_sfx_dir=err_sfx_dir,
+        )
+
     def get_initial_payload(self) -> Dict[str, Any]:
         save_path = save_reader.find_default_save()
         cfg = self._load_settings()
         if not self._self_test_mode and not cfg.get("keybindsBlankResetV22"):
-            cfg["keybinds"] = dict(DEFAULT_KEYBINDS)
+            if not isinstance(cfg.get("keybinds"), dict) or not any(str(v or "").strip() for v in cfg["keybinds"].values()):
+                cfg["keybinds"] = dict(DEFAULT_KEYBINDS)
             cfg["keybindsBlankResetV22"] = True
             self.save_settings(cfg)
         binds = dict(DEFAULT_KEYBINDS)
@@ -2137,21 +2392,41 @@ class CalculatorApi:
                 "modSource": self.get_mod_source_info(),
             }
 
+    @staticmethod
+    def _merge_settings_on_disk(existing: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
+        merged = dict(existing) if isinstance(existing, dict) else {}
+        if isinstance(incoming, dict):
+            merged.update(incoming)
+        return merged
+
     def save_settings(self, cfg: Dict[str, Any]) -> bool:
         if self._self_test_mode:
             return False
         try:
-            merged = dict(cfg)
-            if self._pip_bounds:
-                merged["pipBounds"] = dict(self._pip_bounds)
-            if self._regulation_path and "regulationPath" not in merged:
-                merged["regulationPath"] = self._regulation_path
-            elif not self._regulation_path and "regulationPath" not in merged:
-                merged.pop("regulationPath", None)
-            merged.setdefault("keybinds", dict(DEFAULT_KEYBINDS))
-            merged["keybindsBlankResetV22"] = True
-            with open(settings_file_path(), "w", encoding="utf-8") as fh:
-                json.dump(merged, fh, indent=2)
+            target_path = settings_file_path()
+            tmp_path = f"{target_path}.tmp"
+            with self._settings_lock:
+                existing: Dict[str, Any] = {}
+                if os.path.exists(target_path):
+                    try:
+                        with open(target_path, "r", encoding="utf-8") as fh:
+                            loaded = json.load(fh)
+                            if isinstance(loaded, dict):
+                                existing = loaded
+                    except Exception:
+                        existing = {}
+                merged = self._merge_settings_on_disk(existing, cfg)
+                if self._pip_bounds:
+                    merged["pipBounds"] = dict(self._pip_bounds)
+                if isinstance(cfg, dict) and "regulationPath" in cfg and not str(cfg.get("regulationPath") or "").strip():
+                    merged.pop("regulationPath", None)
+                elif self._regulation_path and "regulationPath" not in merged:
+                    merged["regulationPath"] = self._regulation_path
+                merged.setdefault("keybinds", dict(DEFAULT_KEYBINDS))
+                merged["keybindsBlankResetV22"] = True
+                with open(tmp_path, "w", encoding="utf-8") as fh:
+                    json.dump(merged, fh, indent=2)
+                os.replace(tmp_path, target_path)
             return True
         except Exception:
             return False
@@ -2974,6 +3249,23 @@ def run_self_test(report_path: Optional[str]):
                 with open(_udst, "rb") as _fh:
                     assert _fh.read() == b"NEW_VER_BYTES", "Updater subprocess did not overwrite target"
             assert api.get_update_status().get("currentVersion") == APP_VERSION
+            # Settings-preservation test across auto-updates / partial saves
+            _pre_cfg = {
+                "colorTheme": "blood",
+                "keybinds": {"togglePip": "Ctrl+Shift+M"},
+                "favoriteIds": [3180000],
+                "manualHiddenBuffs": {"1234": "Test"},
+                "pipOpacity": 0.72,
+                "pipBounds": {"x": 100, "y": 200, "w": 420, "h": 320},
+                "regulationPath": "C:\\custom\\regulation.bin",
+                "sweepVolume": 75,
+                "customUserKey": "keep_me",
+            }
+            _partial_v230 = {"sweepAowGrip": "1H", "sweepTurnRule": "connect"}
+            _merged_cfg = CalculatorApi._merge_settings_on_disk(_pre_cfg, _partial_v230)
+            for _pk, _pv in _pre_cfg.items():
+                assert _merged_cfg.get(_pk) == _pv, f"Pre-existing setting {_pk} overwritten: {_merged_cfg}"
+            assert _merged_cfg.get("sweepAowGrip") == "1H" and _merged_cfg.get("sweepTurnRule") == "connect"
             upd_res = w.evaluate_js("window.__ERR_TEST.testAppUpdaterUi()")
             assert upd_res and upd_res.get("ok"), f"App updater UI test failed: {upd_res}"
             w.evaluate_js("window.__ERR_TEST.startV21Test()")
@@ -2997,6 +3289,15 @@ def run_self_test(report_path: Optional[str]):
                     break
                 time.sleep(0.03)
             assert v22_res and v22_res.get("ok"), f"v2.2 features test failed: {v22_res}"
+            w.evaluate_js("window.__ERR_TEST.startSweepTest()")
+            sw_res = None
+            sw_deadline = time.time() + 65.0
+            while time.time() < sw_deadline:
+                sw_res = w.evaluate_js("window.__ERR_SWEEP_RESULT")
+                if sw_res is not None:
+                    break
+                time.sleep(0.03)
+            assert sw_res and sw_res.get("ok"), f"Sweep analyzer test failed: {sw_res}"
             w.evaluate_js("window.__ERR_TEST.openCalcTab()")
 
             final_sum = w.evaluate_js("window.__ERR_TEST.getSummary()")

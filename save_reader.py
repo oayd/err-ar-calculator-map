@@ -208,6 +208,8 @@ def _parse_slot_extras(
     pos = 0x30
     gcount = 0x1400 if ver > 81 else 0x13FE
     gmap: Dict[int, int] = {}
+    wep_aow_h: Dict[int, int] = {}
+    gem_map: Dict[int, int] = {}
     for _ in range(gcount):
         gh, iid = struct.unpack_from("<II", sdata, pos)
         pos += 8
@@ -215,9 +217,37 @@ def _parse_slot_extras(
             gmap[gh] = iid
             nib = gh & 0xF0000000
             if nib == 0x80000000:
+                aow_h = struct.unpack_from("<I", sdata, pos + 8)[0]
+                if aow_h not in (0, 0xFFFFFFFF):
+                    wep_aow_h[gh] = aow_h
                 pos += 13
             elif nib == 0x90000000:
                 pos += 8
+            elif nib == 0xC0000000:
+                gem_id = iid & 0x0FFFFFFF
+                if gem_id > 0:
+                    gem_map[gh] = gem_id
+
+    # Extract mounted Ash of War gem IDs for the 6 hand weapon slots in ChrAsmEquipment (+0xCC..+0xE0)
+    asm_base = pos + 0x1B0 + 0xD0
+    left_hand_gems: List[Optional[int]] = [None, None, None]
+    right_hand_gems: List[Optional[int]] = [None, None, None]
+    wep_gems_by_raw: Dict[int, int] = {}
+    if asm_base + 0xE4 <= len(sdata):
+        asm_handles = struct.unpack_from("<6I", sdata, asm_base + 0xCC)
+        for idx_h, gh in enumerate(asm_handles):
+            if gh not in gmap:
+                continue
+            raw_w = gmap[gh] & 0x0FFFFFFF
+            if raw_w in (0, 0x0FFFFFFF, 110000):
+                continue
+            gem_id = gem_map.get(wep_aow_h.get(gh, 0))
+            if gem_id and gem_id > 0:
+                if idx_h % 2 == 0:
+                    left_hand_gems[idx_h // 2] = int(gem_id)
+                else:
+                    right_hand_gems[idx_h // 2] = int(gem_id)
+                wep_gems_by_raw[int(raw_w)] = int(gem_id)
 
     # PlayerGameData (0x1B0) + SPEffects (0xD0) + ChrAsmEquipment*3 + ArmStyle (0x58 + 0x1C + 0x58 + 0x58)
     pos += 0x1B0 + 0xD0 + 0x58 + 0x1C + 0x58 + 0x58
@@ -283,6 +313,9 @@ def _parse_slot_extras(
         "setFlags": set_flags,
         "mapPins": map_pins,
         "mpRelOff": mp_off + 8,
+        "leftHandGems": left_hand_gems,
+        "rightHandGems": right_hand_gems,
+        "weaponGems": wep_gems_by_raw,
     }
 
 
@@ -397,6 +430,20 @@ def read_save_characters(
             extras = None
         if extras and extras.get("mpRelOff"):
             stat_offsets[f"mp_{slot}"] = s_off + int(extras["mpRelOff"])
+        if extras:
+            rh_gems = extras.get("rightHandGems") or []
+            lh_gems = extras.get("leftHandGems") or []
+            for idx_g in range(3):
+                if right_hand[idx_g] is not None and idx_g < len(rh_gems) and rh_gems[idx_g]:
+                    right_hand[idx_g]["gemId"] = int(rh_gems[idx_g])
+                if left_hand[idx_g] is not None and idx_g < len(lh_gems) and lh_gems[idx_g]:
+                    left_hand[idx_g]["gemId"] = int(lh_gems[idx_g])
+            equipped = []
+            seen_raw = set()
+            for ent in right_hand + left_hand:
+                if ent and ent["rawId"] not in seen_raw:
+                    seen_raw.add(ent["rawId"])
+                    equipped.append(ent)
         characters.append(
             {
                 "slot": slot,

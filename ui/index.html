@@ -31,6 +31,11 @@
           <span>Armory</span>
           <img class="er-nav-cur hidden" alt="" />
         </button>
+        <button id="tabSweepBtn" class="main-tab" data-view="sweeps" type="button">
+          <img id="erNavIcSweep" class="er-nav-ic" alt="" />
+          <span>Hitboxes</span>
+          <img class="er-nav-cur hidden" alt="" />
+        </button>
         <button id="tabMapBtn" class="main-tab" data-view="map" type="button">
           <img id="erNavIcMap" class="er-nav-ic" alt="" />
           <span>Map</span>
@@ -166,6 +171,7 @@
 
       <div class="eq-det-actions">
         <button id="eqOpenCalcBtn" type="button" class="link-act">Inspect in Armory &rarr;</button>
+        <button id="eqShowSweepsBtn" type="button" class="link-act">Hitboxes &rarr;</button>
         <button id="eqShowMapBtn" type="button" class="link-act">Show on Map &rarr;</button>
         <button id="eqPinBtn" type="button" class="link-act">+ Pin Compare (P / X)</button>
       </div>
@@ -500,6 +506,7 @@
           </div>
 
           <div class="drawer-actions">
+            <button id="showSweepsBtn" class="mini-link-btn" title="Open Hitboxes &amp; Dead-Angle Analyzer">Hitboxes</button>
             <button id="showOnMapBtn" class="mini-link-btn" title="Locate this weapon on the interactive map">Show on Map</button>
             <button id="pinCompareBtn" class="mini-link-btn" title="Pin selected weapon to Compare Tray (P)">+ Pin</button>
             <button id="copySummaryBtn" class="mini-link-btn">Copy</button>
@@ -641,6 +648,212 @@
       </section>
     </main>
   </div>
+
+  <!-- Moveset Sweep & Dead-Angle Analyzer Workspace -->
+  <main id="sweepWorkspace" class="sweep-ws hidden">
+    <aside class="sweep-left">
+      <div class="sweep-mode-tabs">
+        <button id="sweepModeWeaponsBtn" type="button" class="sweep-mode-btn active">Weapons</button>
+        <button id="sweepModeAowBtn" type="button" class="sweep-mode-btn">Ashes of War</button>
+        <button id="sweepModeLeaderBtn" type="button" class="sweep-mode-btn">Top Dead-Angles</button>
+      </div>
+      <input id="sweepSearchInput" class="map-search-input" type="text" placeholder="Search weapon, class, or skill..." autocomplete="off" />
+      <div class="sweep-filter-row">
+        <select id="sweepClassSel" class="er-sel" style="flex:1;min-width:0;"></select>
+        <select id="sweepAowKindSel" class="er-sel hidden" style="flex:1;min-width:0;">
+          <option value="all">All Skills</option>
+          <option value="gem">Ashes of War (Gems)</option>
+          <option value="unique">Unique Weapon Skills</option>
+        </select>
+        <label class="cb-row" title="Filter to equipped weapons">
+          <input type="checkbox" id="sweepEquippedOnlyCb" />
+          <span>Equipped</span>
+        </label>
+      </div>
+      <div id="sweepListMeta" class="sweep-list-meta">Loading ERR moveset kinematics...</div>
+      <div id="sweepWeaponList" class="sweep-weapon-list"></div>
+    </aside>
+
+    <div class="er-vdiv" aria-hidden="true"></div>
+
+    <section class="sweep-center">
+      <div class="sweep-det-hdr">
+        <div style="min-width:0;flex:1;">
+          <div id="sweepTitle" class="er-title" style="font-size:18px;">Select a Weapon</div>
+          <div id="sweepSub" class="eq-det-sub">3D Havok Skeleton + ERR TAE + AtkParam_Pc</div>
+        </div>
+        <div class="sweep-hdr-badges">
+          <span id="sweepReachBadge" class="badge gold">Reach: -</span>
+          <span id="sweepMkBadge" class="badge">Moveset: -</span>
+        </div>
+      </div>
+
+      <div id="sweepVerdictBanner" class="sweep-verdict">
+        Select a weapon or Ash of War &amp; attack to view optimal turn angle &amp; earliest-hit frame savings.
+      </div>
+
+      <div id="sweepAowBar" class="sweep-aow-bar hidden">
+        <label for="sweepAowWeaponSel">Weapon:</label>
+        <select id="sweepAowWeaponSel" class="er-sel"></select>
+        <div class="sweep-view-tabs" id="sweepAowGripGroup" title="Choose 1-Handed or 2-Handed grip across all Ashes of War (applies to paired weapons &amp; 2H variants until changed)">
+          <button type="button" class="sweep-grip-pill" data-aow-grip="1H">1H</button>
+          <button type="button" class="sweep-grip-pill active" data-aow-grip="2H">2H</button>
+        </div>
+        <span id="sweepAowRestrictBadge" class="sweep-aow-badge"></span>
+      </div>
+
+      <div class="sweep-view-bar">
+        <div class="sweep-view-tabs" id="sweepViewModeTabs">
+          <button type="button" class="sweep-grip-pill active" data-sv="3d">3D Model</button>
+          <button type="button" class="sweep-grip-pill" data-sv="2d">2D Top-Down</button>
+        </div>
+        <div class="sweep-view-tabs" id="sweepQualityGroup" title="Choose LOD2 low-poly (fast) or full LOD0 high-quality game models">
+          <button type="button" class="sweep-grip-pill" data-sq="low">Low-Poly</button>
+          <button type="button" class="sweep-grip-pill active" data-sq="high">High-Quality</button>
+        </div>
+        <div class="sweep-view-tabs" id="sweepTurnPreviewGroup" title="Compare straight 0&deg; swing, realistic startup turn into turn-lock, or pre-turned free-aim from frame 0">
+          <button type="button" class="sweep-grip-pill active" data-st="straight">Straight (0&deg;)</button>
+          <button type="button" class="sweep-grip-pill" data-st="turn">Startup Turn</button>
+          <button type="button" class="sweep-grip-pill" data-st="preturn">Pre-Turned</button>
+        </div>
+        <div class="sweep-view-tabs" id="sweepCamBtns">
+          <button type="button" class="mini-link-btn" data-cam="default">3/4</button>
+          <button type="button" class="mini-link-btn" data-cam="top">Top</button>
+          <button type="button" class="mini-link-btn" data-cam="side">Side</button>
+        </div>
+      </div>
+
+      <div class="sweep-svg-wrap">
+        <div id="sweep3dWrap" class="sweep-3d-wrap">
+          <canvas id="sweep3dCanvas" class="sweep-3d-canvas"></canvas>
+          <div class="sweep-3d-hud-top">
+            <div class="sweep-3d-hud-left">
+              <span id="sweep3dPhaseBadge" class="sweep-phase-pill">READY</span>
+              <span id="sweep3dStunBadge" class="sweep-stun-pill"></span>
+            </div>
+            <span id="sweep3dModelBadge" class="sweep-3d-meta">Loading 3D skeleton...</span>
+          </div>
+          <div class="sweep-3d-hint">Drag: Orbit &middot; Right-Drag / Shift: Pan &middot; Wheel: Zoom &middot; Space: Play/Pause &middot; &uarr;/&darr;: List &middot; &larr;/&rarr;: Step</div>
+          <div id="sweep3dLegend" class="sweep-3d-legend">
+            <span class="sweep-leg-item" title="Wireframe weapon hitbox during active frames (flashes gold when hitting the enemy)"><span class="sweep-leg-wf" style="border-color:#ff9429;"></span>Active Hitbox <span class="muted">(gold = hit)</span></span>
+            <span class="sweep-leg-item" title="Weapon tip &amp; hilt path across all active swing frames"><span class="sweep-leg-line" style="background:#f2b840;"></span>Swing Arc</span>
+            <span class="sweep-leg-item" title="Optimal dead-angle turn direction &amp; earliest-hit wireframe hitbox"><span class="sweep-leg-wf" style="border-color:#5ee08a;"></span>Dead-Angle Turn</span>
+            <span class="sweep-leg-item" title="Low-poly clone of your character at target spacing (0.30m hurtbox ring)"><span class="sweep-leg-ring" style="border-color:#ee6c65;"></span>Enemy Clone</span>
+          </div>
+        </div>
+        <svg id="sweepSvg" class="sweep-svg hidden" viewBox="0 0 420 420" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+
+      <div class="sweep-controls-bar">
+        <div class="sweep-scrub-row">
+          <button id="sweepFramePlayBtn" type="button" class="mini-link-btn" style="min-width:52px;">Play</button>
+          <button id="sweepChainBtn" type="button" class="mini-link-btn" title="Chain consecutive attacks in this combo (R1 #1&rarr;#2&rarr;#3&rarr;#4, R2 #1&rarr;#2, etc.)">Chain</button>
+          <button id="sweepFramePrevBtn" type="button" class="mini-link-btn" title="Step back 1 frame">-1f</button>
+          <button id="sweepFrameNextBtn" type="button" class="mini-link-btn" title="Step forward 1 frame">+1f</button>
+          <div class="sweep-rng-wrap">
+            <div id="sweepTurnWinBar" class="sweep-turn-bar"></div>
+            <div id="sweepActiveWinBar" class="sweep-active-bar"></div>
+            <input id="sweepFrameRng" type="range" min="0" max="1" step="1" value="0" class="er-slider sweep-rng-inp" />
+          </div>
+          <select id="sweepSpeedSel" class="er-sel" title="Playback speed">
+            <option value="0.25">0.25&times;</option>
+            <option value="0.5">0.5&times;</option>
+            <option value="1" selected>1.0&times;</option>
+          </select>
+          <span id="sweepFrameReadout" class="sweep-frame-readout">f0 (0ms)</span>
+        </div>
+        <div class="sweep-opts-row">
+          <label class="sweep-opt-lbl">Spacing:
+            <select id="sweepDistSel" class="er-sel">
+              <option value="0.60">Close (60%)</option>
+              <option value="0.78" selected>Neutral (78%)</option>
+              <option value="0.92">Tip (92%)</option>
+            </select>
+          </label>
+          <label class="sweep-opt-lbl" title="Choose whether Dead-Angle Turn only shows turns that hit faster than straight, or also turns that connect when straight misses">Turn:
+            <select id="sweepTurnRuleSel" class="er-sel">
+              <option value="faster" selected>Faster Hits Only</option>
+              <option value="connect">Faster + Miss-Recovery</option>
+            </select>
+          </label>
+          <div class="sweep-wf-toggles">
+            <label id="sweepHitboxToggleWrap" class="cb-row" title="Live weapon &amp; bullet hitboxes (flashes gold on enemy hit)">
+              <input type="checkbox" id="sweepHitboxToggleCb" checked />
+              <span class="sweep-tog-dot" style="background:#ff9429;"></span>
+              <span>Active Hitbox</span>
+            </label>
+            <label id="sweepBulletVfxToggleWrap" class="cb-row" title="Render extracted Elden Ring VFX meshes, particle textures &amp; glow for skills &amp; projectiles">
+              <input type="checkbox" id="sweepBulletVfxToggleCb" checked />
+              <span class="sweep-tog-dot" style="background:#54d8ff;"></span>
+              <span>Skill / Bullet VFX</span>
+            </label>
+            <label id="sweepTrailToggleWrap" class="cb-row" title="Yellow arc showing the weapon sweep path across active frames">
+              <input type="checkbox" id="sweepTrailToggleCb" checked />
+              <span class="sweep-tog-dot" style="background:#f2b840;"></span>
+              <span>Swing Arc</span>
+            </label>
+            <label class="cb-row" title="Green wireframe hitbox &amp; floor arrow showing the optimal turn angle to hit earliest">
+              <input type="checkbox" id="sweepGhostToggleCb" checked />
+              <span class="sweep-tog-dot" style="background:#5ee08a;"></span>
+              <span>Dead-Angle Turn</span>
+            </label>
+            <label id="sweepEnemyToggleWrap" class="cb-row" title="Low-poly clone of your character at target spacing (0.30m hurtbox ring)">
+              <input type="checkbox" id="sweepEnemyToggleCb" checked />
+              <span class="sweep-tog-dot" style="background:#ee6c65;"></span>
+              <span>Enemy Clone</span>
+            </label>
+            <label id="sweepSoundToggleWrap" class="cb-row" title="Play swing whoosh &amp; hit impact sounds synced to animation frames">
+              <input type="checkbox" id="sweepSoundToggleCb" checked />
+              <span>Sound</span>
+            </label>
+            <span id="sweepVolumeWrap" class="sweep-vol-wrap" title="Hitboxes sound effect volume">
+              <input id="sweepVolumeRng" type="range" min="0" max="100" step="1" value="50" class="er-slider sweep-vol-rng" aria-label="Sound volume" />
+              <span id="sweepVolumeVal" class="sweep-vol-val">50%</span>
+            </span>
+            <label id="sweepAutoplayToggleWrap" class="cb-row" title="Automatically play animations when switching weapons, Ashes of War, or attacks">
+              <input type="checkbox" id="sweepAutoplayToggleCb" />
+              <span>Autoplay</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="er-vdiv" aria-hidden="true"></div>
+
+    <aside class="sweep-right">
+      <div class="sweep-moves-hdr">
+        <div class="sweep-grip-pills" id="sweepGripPills">
+          <button type="button" class="sweep-grip-pill active" data-grip="all">All</button>
+          <button type="button" class="sweep-grip-pill" data-grip="1H">1H</button>
+          <button type="button" class="sweep-grip-pill" data-grip="2H">2H</button>
+          <button type="button" class="sweep-grip-pill" data-grip="Dual">Dual</button>
+        </div>
+        <select id="sweepMoveSortSel" class="er-sel" style="width:142px;">
+          <option value="order">Move Order</option>
+          <option value="saved">Most Frames Saved</option>
+          <option value="startup">Fastest Startup</option>
+        </select>
+      </div>
+      <div class="sweep-moves-wrap">
+        <table class="subtable sweep-moves-tbl">
+          <thead>
+            <tr>
+              <th class="left">Attack</th>
+              <th class="center">Arc</th>
+              <th class="center">Best Turn</th>
+              <th>Saved</th>
+              <th class="center">Frames</th>
+            </tr>
+          </thead>
+          <tbody id="sweepMovesBody"></tbody>
+        </table>
+      </div>
+      <div class="sweep-legend-note">
+        Startup = first active frame (60fps) · Lock = last frame player can steer before rotation locks (`DisableTurning`).
+      </div>
+    </aside>
+  </main>
 
   <!-- Interactive Map Workspace (Local ERR v2.3.10.1) -->
   <div id="mapWorkspace" class="map-workspace hidden">
@@ -946,7 +1159,7 @@
             <span class="sys-action-tag">Revert to Bundled Data</span>
           </div>
           <div class="sys-row" id="sysUpdateRow" data-sys-act="update" title="Check GitHub Releases and automatically update to the latest version">
-            <span class="sys-lbl">App Update <span id="sysAppVerLbl" class="sys-ver-pill">v2.2.0</span></span>
+            <span class="sys-lbl">App Update <span id="sysAppVerLbl" class="sys-ver-pill">v2.3.0</span></span>
             <span class="sys-action-tag" id="sysUpdateActionTag">Check for Updates</span>
           </div>
           <div class="sys-row" id="sysOpenSettingsModalBtn" data-sys-act="hotkeys">
@@ -966,11 +1179,11 @@
       <aside class="sys-right">
         <div class="er-sec"><img id="sysInfoIc" alt="" /><span>Extraction &amp; Input Diagnostics</span></div>
         <div class="sys-diag-list">
-          <div class="eq-kv"><span>App Version</span><span id="sysDiagAppVer" class="er-num">v2.2.0</span></div>
+          <div class="eq-kv"><span>App Version</span><span id="sysDiagAppVer" class="er-num">v2.3.0</span></div>
           <div class="eq-kv"><span>Live RAM Reader</span><span id="sysDiagRamMark" class="err-mark">&#10005;</span></div>
           <div class="eq-kv"><span>Running Game Process</span><span id="sysDiagProc" class="er-num muted">Not Running</span></div>
           <div class="eq-kv"><span>Weapons Loaded</span><span id="sysDiagWeapons" class="er-num">6,478</span></div>
-          <div class="eq-kv"><span>Active Prompt Device</span><span id="sysDiagPromptDev" style="color:#dfc07a;">Keyboard &amp; Mouse</span></div>
+          <div class="eq-kv"><span>Active Prompt Device</span><span id="sysDiagPromptDev" style="color:var(--text-amber);">Keyboard &amp; Mouse</span></div>
           <div class="eq-kv"><span>Extracted Icon Cache</span><span id="sysDiagIcons" class="er-num">0 icons</span></div>
           <div class="eq-kv"><span>Anti-Cheat Status</span><span id="sysDiagEac" class="er-num muted">Offline Safe</span></div>
         </div>
