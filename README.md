@@ -1,6 +1,10 @@
-# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.0 (ERR v2.3.10.1)
+# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.1 (ERR v2.3.10.1)
 
 A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, 3D Hitboxes & Dead-Angle Moveset Analyzer, interactive live World Map, and an always-on-top in-game HUD overlay.
+
+## What's New in v2.3.1: All-In-One Bundled Assets Out of the Box
+- **Everything Shipped Directly Inside the EXE**: Bundles all **258 Ashes of War & Unique Skills**, all **60 VFX meshes + 66 VFX sprite textures** (`err_vfx_pack.json.gz`), **964 pre-decoded combat SFX events / 340 OGG clips** (`err_sfx_pack.bin`), full **UI item icons** (`er_ui_icons.json.gz`), **map marker icons** (`err_map_icons.json.gz`), and all **3 World Map realms** (`The Lands Between`, `Underground`, `Shadow Realm`) directly inside `ERR_AR_Calculator.exe` — ready immediately even without extracting local game files.
+- **Fixes Stale-File Shadowing Bug**: Older `err_moveset_sweeps.json.gz` or asset files sitting in the same folder (such as Downloads) no longer override the newer data bundled inside the frozen executable.
 
 ## What's New in v2.3.0: 3D Hitboxes, Dead-Angles, Ashes of War & Real VFX/SFX
 - **3D Hitboxes & Dead-Angle Moveset Analyzer (`Hitboxes` Tab)**: Inspect `203` ERR weapon movesets (`479` melee weapons) and `258` Ashes of War / unique weapon skills with an interactive WebGL2 3D Havok skeleton (`c0000`), authentic player armor + weapon FLVER models (custom ERR models supported), and live red target dummy hit-stun reactions (`Micro Flinch` through `Launch / Knockback`).
@@ -67,7 +71,7 @@ A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** s
 ## Download
 Download `ERR_AR_Calculator.exe` from the [GitHub Releases](../../releases) page. No Python installation or external files are required (requires Windows 10/11 with Microsoft Edge WebView2, which is built into modern Windows).
 
-> **One-Click Local Asset Extraction**: Due to copyright, pre-rendered map tiles (`map_cache/`), map icons (`err_map_icons.json.gz`), and extracted item icons (`er_ui_icons.json.gz`) are not bundled in the public repository or executable. When running locally with a Steam install of Elden Ring, open **Map → Extract Game Maps & Icons** or **System → Mod / Regulation Source → Extract ER UI Icons** to unpack native assets directly from your copy of the game.
+> **All-In-One Portable Executable**: Ashes of War (`258`), 3D VFX meshes/textures, combat audio, UI item icons, map marker icons, and all 3 world maps are bundled directly inside `ERR_AR_Calculator.exe` so everything works out of the box. You can still optionally run **Map → Extract Game Maps & Icons** (for ultra-high-zoom zoomed map tiles) or **System → Mod / Regulation Source** when playing custom mods; live equipped 3D character/weapon models also load automatically when Elden Ring is installed locally.
 
 ## User Guides
 - **[Quick-Start Guide (PDF, 7 pages)](docs/ERR_AR_Calculator_Quick_Start_Guide.pdf)** — fast setup, all 6 tabs (including 3D Hitboxes & Ashes of War), Stacked HUD, live 1H/2H AR, hotkeys, and quick fixes.

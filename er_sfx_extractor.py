@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import json
 import math
 import os
 import struct
@@ -42,6 +43,9 @@ _SFX_LOCK = threading.Lock()
 _CODEBOOKS_CACHE: Optional["CodebookLibrary"] = None
 _BANK_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
 _OGG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+_BUNDLED_SFX_PACK: Optional[Dict[str, Any]] = None
+_BUNDLED_SFX_LOADED: bool = False
+_BUNDLED_CLIP_URI_CACHE: Dict[int, str] = {}
 
 
 def _ogg_crc(buf: bytes) -> int:
@@ -1052,20 +1056,80 @@ def resolve_hit_event_name(
     return f"Hit:{t_key}:{m_key}:{d_key}"
 
 
+def _find_bundled_sfx_pack() -> Optional[str]:
+    meipass = getattr(sys, "_MEIPASS", None)
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = []
+    if getattr(sys, "frozen", False) and meipass:
+        cands.append(os.path.join(meipass, "err_sfx_pack.bin"))
+    cands.extend([
+        os.path.join(here, "err_sfx_pack.bin"),
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "err_sfx_pack.bin"),
+    ])
+    if meipass:
+        cands.append(os.path.join(meipass, "err_sfx_pack.bin"))
+    for p in cands:
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _load_bundled_sfx_pack() -> Optional[Dict[str, Any]]:
+    global _BUNDLED_SFX_PACK, _BUNDLED_SFX_LOADED
+    with _SFX_LOCK:
+        if _BUNDLED_SFX_LOADED:
+            return _BUNDLED_SFX_PACK
+        _BUNDLED_SFX_LOADED = True
+        p = _find_bundled_sfx_pack()
+        if not p:
+            return None
+        try:
+            with open(p, "rb") as fh:
+                raw = fh.read()
+            if len(raw) < 12 or raw[:8] != b"ERSFX1\x00\x00":
+                return None
+            hdr_len = struct.unpack_from("<I", raw, 8)[0]
+            if 12 + hdr_len > len(raw):
+                return None
+            hdr = json.loads(gzip.decompress(raw[12 : 12 + hdr_len]).decode("utf-8"))
+            if isinstance(hdr, dict) and isinstance(hdr.get("events"), dict) and isinstance(hdr.get("clips"), list):
+                _BUNDLED_SFX_PACK = {
+                    "clips": hdr["clips"],
+                    "events": hdr["events"],
+                    "blob": memoryview(raw)[12 + hdr_len :],
+                }
+        except Exception:
+            _BUNDLED_SFX_PACK = None
+        return _BUNDLED_SFX_PACK
+
+
+def _get_bundled_clip_uri(bundled: Dict[str, Any], clip_idx: int) -> str:
+    with _SFX_LOCK:
+        cached = _BUNDLED_CLIP_URI_CACHE.get(clip_idx)
+        if cached is not None:
+            return cached
+        off, ln = bundled["clips"][clip_idx]
+        raw_ogg = bytes(bundled["blob"][int(off) : int(off) + int(ln)])
+        uri = "data:audio/ogg;base64," + base64.b64encode(raw_ogg).decode("ascii")
+        _BUNDLED_CLIP_URI_CACHE[clip_idx] = uri
+        return uri
+
+
 def extract_sfx_pack(
     game_dir: Optional[str],
     event_names: List[str],
     err_sd_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Resolve requested Wwise event names / Hit:* keys to base64 Ogg data URI layers and Wwise mix."""
-    banks = _ensure_banks(game_dir, err_sd_dir)
-    if not banks:
-        return {"ok": True, "hasGameFiles": False, "sounds": {}, "layers": {}, "layerMeta": {}}
+    bundled = _load_bundled_sfx_pack()
+    b_events = (bundled or {}).get("events") or {}
 
     cache_ns = f"{game_dir or ''}|{err_sd_dir or ''}"
     out_primary: Dict[str, str] = {}
     out_layers: Dict[str, List[str]] = {}
     out_layer_meta: Dict[str, List[Dict[str, Any]]] = {}
+    unresolved: List[str] = []
+
     for ev in event_names or []:
         ev_s = str(ev or "").strip()
         if not ev_s or ev_s in out_layers:
@@ -1080,31 +1144,55 @@ def extract_sfx_pack(
                 out_layer_meta[ev_s] = [dict(item) for item in cached]
             continue
 
-        entries: List[Dict[str, Any]] = []
-        for parsed in banks:
-            wem_items = _collect_event_wems(parsed, ev_s, max_layers=4)
-            if wem_items:
-                for wem, mix in wem_items:
-                    try:
-                        ogg = wem_to_ogg(wem)
-                        if ogg and ogg[:4] == b"OggS":
-                            entry = dict(mix)
-                            entry["uri"] = "data:audio/ogg;base64," + base64.b64encode(ogg).decode("ascii")
-                            entries.append(entry)
-                    except Exception:
-                        continue
-                if entries:
-                    break
-        with _SFX_LOCK:
-            _OGG_CACHE[ck] = entries
-        if entries:
-            out_primary[ev_s] = entries[0]["uri"]
-            out_layers[ev_s] = [item["uri"] for item in entries]
-            out_layer_meta[ev_s] = [dict(item) for item in entries]
+        if bundled and ev_s in b_events:
+            entries: List[Dict[str, Any]] = []
+            for item in b_events[ev_s]:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    cidx, mix = int(item[0]), item[1]
+                    entry = dict(mix) if isinstance(mix, dict) else {}
+                    entry["uri"] = _get_bundled_clip_uri(bundled, cidx)
+                    entries.append(entry)
+            with _SFX_LOCK:
+                _OGG_CACHE[ck] = entries
+            if entries:
+                out_primary[ev_s] = entries[0]["uri"]
+                out_layers[ev_s] = [item["uri"] for item in entries]
+                out_layer_meta[ev_s] = [dict(item) for item in entries]
+            continue
+
+        unresolved.append(ev_s)
+
+    banks = _ensure_banks(game_dir, err_sd_dir) if unresolved else None
+    if banks:
+        for ev_s in unresolved:
+            if ev_s in out_layers:
+                continue
+            ck = (cache_ns, ev_s)
+            entries = []
+            for parsed in banks:
+                wem_items = _collect_event_wems(parsed, ev_s, max_layers=4)
+                if wem_items:
+                    for wem, mix in wem_items:
+                        try:
+                            ogg = wem_to_ogg(wem)
+                            if ogg and ogg[:4] == b"OggS":
+                                entry = dict(mix)
+                                entry["uri"] = "data:audio/ogg;base64," + base64.b64encode(ogg).decode("ascii")
+                                entries.append(entry)
+                        except Exception:
+                            continue
+                    if entries:
+                        break
+            with _SFX_LOCK:
+                _OGG_CACHE[ck] = entries
+            if entries:
+                out_primary[ev_s] = entries[0]["uri"]
+                out_layers[ev_s] = [item["uri"] for item in entries]
+                out_layer_meta[ev_s] = [dict(item) for item in entries]
 
     return {
         "ok": True,
-        "hasGameFiles": True,
+        "hasGameFiles": bool(bundled or banks),
         "sounds": out_primary,
         "layers": out_layers,
         "layerMeta": out_layer_meta,

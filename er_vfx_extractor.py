@@ -18,6 +18,7 @@ import io
 import json
 import os
 import struct
+import sys
 import tempfile
 import threading
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -32,6 +33,48 @@ _VFX_LOCK = threading.Lock()
 _VFX_BUNDLE_INDEX: Dict[str, Dict[str, Tuple[str, Optional[str], int, int]]] = {}
 _VFX_MEM_MESHES: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
 _VFX_MEM_TEXS: Dict[Tuple[str, str], Optional[str]] = {}
+_BUNDLED_VFX_PACK: Optional[Dict[str, Any]] = None
+_BUNDLED_VFX_LOADED: bool = False
+
+
+def _find_bundled_vfx_pack() -> Optional[str]:
+    meipass = getattr(sys, "_MEIPASS", None)
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = []
+    if getattr(sys, "frozen", False) and meipass:
+        cands.append(os.path.join(meipass, "err_vfx_pack.json.gz"))
+    cands.extend([
+        os.path.join(here, "err_vfx_pack.json.gz"),
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "err_vfx_pack.json.gz"),
+    ])
+    if meipass:
+        cands.append(os.path.join(meipass, "err_vfx_pack.json.gz"))
+    for p in cands:
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _load_bundled_vfx_pack() -> Optional[Dict[str, Any]]:
+    global _BUNDLED_VFX_PACK, _BUNDLED_VFX_LOADED
+    with _VFX_LOCK:
+        if _BUNDLED_VFX_LOADED:
+            return _BUNDLED_VFX_PACK
+        _BUNDLED_VFX_LOADED = True
+        p = _find_bundled_vfx_pack()
+        if not p:
+            return None
+        try:
+            with gzip.open(p, "rt", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and (isinstance(data.get("meshes"), dict) or isinstance(data.get("textures"), dict)):
+                _BUNDLED_VFX_PACK = {
+                    "meshes": data.get("meshes") or {},
+                    "textures": data.get("textures") or {},
+                }
+        except Exception:
+            _BUNDLED_VFX_PACK = None
+        return _BUNDLED_VFX_PACK
 
 
 def _vfx_cache_dir() -> str:
@@ -258,19 +301,27 @@ def extract_vfx_pack(
     """Return WebGL2-ready extracted FLVER meshes & WebP sprite textures for the requested stems."""
     clean_m = sorted({os.path.splitext(str(s).strip().lower())[0] for s in (mesh_stems or []) if s})[:12]
     clean_t = sorted({os.path.splitext(str(s).strip().lower())[0] for s in (tex_stems or []) if s})[:16]
+    bundled = _load_bundled_vfx_pack()
     has_files = bool(game_dir or (err_sfx_dir and os.path.isdir(err_sfx_dir)))
-    if not has_files:
+    if not bundled and not has_files:
         return {"ok": True, "hasGameFiles": False, "meshes": {}, "textures": {}}
 
     src_key = f"{game_dir or ''}|{err_sfx_dir or ''}"
-    cache_dir = _vfx_cache_dir()
+    cache_dir = _vfx_cache_dir() if has_files else ""
     meshes: Dict[str, Any] = {}
     textures: Dict[str, str] = {}
     miss_m: Set[str] = set()
     miss_t: Set[str] = set()
+    b_meshes = (bundled or {}).get("meshes") or {}
+    b_texs = (bundled or {}).get("textures") or {}
 
     with _VFX_LOCK:
         for ms in clean_m:
+            if ms in b_meshes and b_meshes[ms]:
+                meshes[ms] = b_meshes[ms]
+                continue
+            if not has_files:
+                continue
             mk = (src_key, ms)
             if mk in _VFX_MEM_MESHES:
                 if _VFX_MEM_MESHES[mk]:
@@ -289,6 +340,11 @@ def extract_vfx_pack(
             miss_m.add(ms)
 
         for ts in clean_t:
+            if ts in b_texs and b_texs[ts]:
+                textures[ts] = b_texs[ts]
+                continue
+            if not has_files:
+                continue
             tk = (src_key, ts)
             if tk in _VFX_MEM_TEXS:
                 if _VFX_MEM_TEXS[tk]:
@@ -307,7 +363,7 @@ def extract_vfx_pack(
                     pass
             miss_t.add(ts)
 
-    if miss_m or miss_t:
+    if has_files and (miss_m or miss_t):
         loaded_m, loaded_t = _scan_and_cache_from_bundles(game_dir, err_sfx_dir, miss_m, miss_t, cache_dir)
         with _VFX_LOCK:
             for ms, obj in loaded_m.items():
@@ -321,7 +377,7 @@ def extract_vfx_pack(
 
     return {
         "ok": True,
-        "hasGameFiles": True,
+        "hasGameFiles": bool(bundled or has_files),
         "meshes": meshes,
         "textures": textures,
     }

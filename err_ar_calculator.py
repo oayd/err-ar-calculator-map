@@ -15,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import webview
 
@@ -29,7 +29,7 @@ import memory_reader
 import regulation_extractor
 import save_reader
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 GITHUB_REPO = "oayd/err-ar-calculator-map"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -177,6 +177,11 @@ def app_base_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def _bundled_search_order() -> Tuple[str, ...]:
+    meipass = getattr(sys, "_MEIPASS", app_base_dir())
+    return (meipass, app_base_dir()) if getattr(sys, "frozen", False) else (app_base_dir(), meipass)
+
+
 def custom_weapon_data_path() -> str:
     return os.path.join(app_base_dir(), "err_custom_weapon_data.json.gz")
 
@@ -186,15 +191,15 @@ def resource_data_path(settings: Optional[Dict[str, Any]] = None) -> str:
         custom = custom_weapon_data_path()
         if os.path.exists(custom):
             return custom
-    local = os.path.join(app_base_dir(), "err_weapon_data.json.gz")
-    if os.path.exists(local):
-        return local
-    meipass = getattr(sys, "_MEIPASS", app_base_dir())
-    return os.path.join(meipass, "err_weapon_data.json.gz")
+    for base in _bundled_search_order():
+        candidate = os.path.join(base, "err_weapon_data.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return os.path.join(getattr(sys, "_MEIPASS", app_base_dir()), "err_weapon_data.json.gz")
 
 
 def resource_icon_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_icon.ico")
         if os.path.exists(candidate):
             return candidate
@@ -202,9 +207,7 @@ def resource_icon_path() -> Optional[str]:
 
 
 def resource_ui_dir() -> str:
-    meipass = getattr(sys, "_MEIPASS", app_base_dir())
-    order = (meipass, app_base_dir()) if getattr(sys, "frozen", False) else (app_base_dir(), meipass)
-    for base in order:
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "ui")
         if os.path.isdir(candidate):
             return candidate
@@ -216,7 +219,7 @@ def settings_file_path() -> str:
 
 
 def map_data_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_map_data.json.gz")
         if os.path.exists(candidate):
             return candidate
@@ -224,7 +227,7 @@ def map_data_path() -> Optional[str]:
 
 
 def map_icons_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_map_icons.json.gz")
         if os.path.exists(candidate):
             return candidate
@@ -232,7 +235,7 @@ def map_icons_path() -> Optional[str]:
 
 
 def buff_icons_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_buff_icons.json.gz")
         if os.path.exists(candidate):
             return candidate
@@ -240,7 +243,7 @@ def buff_icons_path() -> Optional[str]:
 
 
 def moveset_sweeps_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_moveset_sweeps.json.gz")
         if os.path.exists(candidate):
             return candidate
@@ -248,7 +251,7 @@ def moveset_sweeps_path() -> Optional[str]:
 
 
 def moveset_anims3d_path() -> Optional[str]:
-    for base in (app_base_dir(), getattr(sys, "_MEIPASS", app_base_dir())):
+    for base in _bundled_search_order():
         candidate = os.path.join(base, "err_moveset_anims3d.bin.gz")
         if os.path.exists(candidate):
             return candidate
@@ -259,12 +262,23 @@ def er_ui_icons_path() -> str:
     return os.path.join(app_base_dir(), "er_ui_icons.json.gz")
 
 
+def er_ui_icons_load_path(has_custom_reg: bool = False) -> Optional[str]:
+    if has_custom_reg:
+        disk_p = er_ui_icons_path()
+        if os.path.exists(disk_p):
+            return disk_p
+    for base in _bundled_search_order():
+        candidate = os.path.join(base, "er_ui_icons.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
 def map_image_path(layer: str) -> Optional[str]:
     if layer not in ("m00", "m01", "m10"):
         return None
     fname = f"map_{layer}.jpg"
-    base = app_base_dir()
-    for root in (base, os.path.dirname(base), getattr(sys, "_MEIPASS", base)):
+    for root in (*_bundled_search_order(), os.path.dirname(app_base_dir())):
         candidate = os.path.join(root, "map_cache", fname)
         if os.path.exists(candidate):
             return candidate
@@ -2153,8 +2167,8 @@ class CalculatorApi:
     def get_er_ui_icons(self) -> Dict[str, Any]:
         if self._er_ui_icons is not None:
             return self._er_ui_icons
-        p = er_ui_icons_path()
-        if os.path.exists(p):
+        p = er_ui_icons_load_path(bool(self._regulation_path))
+        if p and os.path.exists(p):
             try:
                 with gzip.open(p, "rt", encoding="utf-8") as fh:
                     self._er_ui_icons = json.load(fh)
@@ -3008,15 +3022,19 @@ def run_self_test(report_path: Optional[str]):
                         break
                     time.sleep(0.03)
                 assert img_check and "error" not in img_check and all(img_check.get(l) for l in ("m00", "m01", "m10")), f"Map images missing: {img_check}"
-                w.evaluate_js("window.__ERR_TEST.startMapTilesTest()")
-                tile_check = None
-                tile_deadline = time.time() + 10.0
-                while time.time() < tile_deadline:
-                    tile_check = w.evaluate_js("window.__ERR_MAP_TILES")
-                    if tile_check is not None:
-                        break
-                    time.sleep(0.03)
-                assert tile_check and tile_check.get("m00") and tile_check.get("m10"), f"Map L0 tiles missing: {tile_check}"
+                has_local_tiles = bool(map_tile_path("m00", 0, 0) and map_tile_path("m10", 0, 0))
+                if has_local_tiles:
+                    w.evaluate_js("window.__ERR_TEST.startMapTilesTest()")
+                    tile_check = None
+                    tile_deadline = time.time() + 10.0
+                    while time.time() < tile_deadline:
+                        tile_check = w.evaluate_js("window.__ERR_MAP_TILES")
+                        if tile_check is not None:
+                            break
+                        time.sleep(0.03)
+                    assert tile_check and tile_check.get("m00") and tile_check.get("m10"), f"Map L0 tiles missing: {tile_check}"
+                else:
+                    tile_check = {}
             else:
                 img_check = {}
                 tile_check = {}
@@ -3168,10 +3186,27 @@ def run_self_test(report_path: Optional[str]):
             _ms_info = api.get_mod_source_info()
             assert isinstance(_ms_info, dict) and len(_ms_info) >= 2, f"Invalid get_mod_source_info: {_ms_info}"
             _ui_icons = api.get_er_ui_icons()
-            if os.path.exists(er_ui_icons_path()):
-                assert isinstance(_ui_icons, dict) and int(_ui_icons.get("count", 0)) >= 300, (
-                    f"Expected >=300 ER UI icons, got {_ui_icons.get('count') if isinstance(_ui_icons, dict) else _ui_icons}"
-                )
+            assert isinstance(_ui_icons, dict) and int(_ui_icons.get("count", 0)) >= 300, (
+                f"Expected >=300 bundled ER UI icons, got {_ui_icons.get('count') if isinstance(_ui_icons, dict) else _ui_icons}"
+            )
+            assert len(api.get_map_icons()) >= 10, "Expected bundled map icons"
+            assert all(bool(map_image_path(l)) for l in ("m00", "m01", "m10")), "Expected all 3 bundled world map images"
+            _sw_data = api.get_moveset_sweeps()
+            assert int(_sw_data.get("version", 0)) >= 3 and len(_sw_data.get("ashesOfWar") or {}) >= 250, (
+                f"Expected >=250 bundled AoWs (v3+), got v{_sw_data.get('version')} with {len(_sw_data.get('ashesOfWar') or {})}"
+            )
+            _vm = _sw_data.get("vfxMeta") or {}
+            _sm_mesh = next(v["mesh"] for v in _vm.values() if v.get("mesh"))
+            _sm_tex = next(v["tex"] for v in _vm.values() if v.get("tex"))
+            _vfx_zero = er_vfx_extractor.extract_vfx_pack(None, [_sm_mesh], [_sm_tex])
+            assert _vfx_zero.get("hasGameFiles") is True and len(_vfx_zero.get("meshes") or {}) >= 1 and len(_vfx_zero.get("textures") or {}) >= 1, (
+                f"Expected bundled VFX with game_dir=None, got {_vfx_zero.keys()} m={len(_vfx_zero.get('meshes') or {})} t={len(_vfx_zero.get('textures') or {})}"
+            )
+            _sfx_zero = er_sfx_extractor.extract_sfx_pack(None, ["Play_c102360000", "Play_c102560000", "Hit:cut:iron:flesh"])
+            assert _sfx_zero.get("hasGameFiles") is True and all(
+                str((_sfx_zero.get("sounds") or {}).get(k, "")).startswith("data:audio/ogg;base64,")
+                for k in ("Play_c102360000", "Play_c102560000", "Hit:cut:iron:flesh")
+            ), f"Expected bundled SFX with game_dir=None, got {(_sfx_zero.get('sounds') or {}).keys()}"
             er_assets_n = int(w.evaluate_js("Object.keys(window.__ER_MENU_ASSETS || {}).length") or 0)
             assert er_assets_n >= 100, f"Expected >=100 ER menu assets, got {er_assets_n}"
             eq_res = w.evaluate_js("window.__ERR_TEST.testEquipTab()")

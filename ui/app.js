@@ -657,7 +657,7 @@
     domColsSpec: [],
     erUiIcons: null,
     modSource: null,
-    appVersion: "2.3.0",
+    appVersion: "2.3.1",
     updateState: null,
     _updateToastShownVer: "",
     promptMode: "auto",
@@ -3043,7 +3043,7 @@
     const applyAppUpdateState = (st) => {
       if (!st || typeof st !== "object") return;
       state.updateState = st;
-      const curVer = String(st.currentVersion || state.appVersion || "2.3.0");
+      const curVer = String(st.currentVersion || state.appVersion || "2.3.1");
       state.appVersion = curVer;
       if ($("sysAppVerLbl")) $("sysAppVerLbl").textContent = `v${curVer}`;
       if ($("sysDiagAppVer")) $("sysDiagAppVer").textContent = `v${curVer}`;
