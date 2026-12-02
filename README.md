@@ -1,6 +1,9 @@
-# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.1 (ERR v2.3.10.1)
+# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.2 (ERR v2.3.10.1)
 
 A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, 3D Hitboxes & Dead-Angle Moveset Analyzer, interactive live World Map, and an always-on-top in-game HUD overlay.
+
+## What's New in v2.3.2
+- **Armory UI Layering Fix**: Fixed the **Extra Columns** dropdown menu appearing behind the Armory weapon table header/rows due to stacked backdrop-filter contexts.
 
 ## What's New in v2.3.1: All-In-One Bundled Assets Out of the Box
 - **Everything Shipped Directly Inside the EXE**: Bundles all **258 Ashes of War & Unique Skills**, all **60 VFX meshes + 66 VFX sprite textures** (`err_vfx_pack.json.gz`), **964 pre-decoded combat SFX events / 340 OGG clips** (`err_sfx_pack.bin`), full **UI item icons** (`er_ui_icons.json.gz`), **map marker icons** (`err_map_icons.json.gz`), and all **3 World Map realms** (`The Lands Between`, `Underground`, `Shadow Realm`) directly inside `ERR_AR_Calculator.exe` — ready immediately even without extracting local game files.

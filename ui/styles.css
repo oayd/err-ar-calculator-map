@@ -684,6 +684,8 @@ body.er-cb-assets .cb-row input[type="checkbox"]:indeterminate::after {
 
 /* Controls Strip */
 .controls-strip {
+  position: relative;
+  z-index: 20;
   padding: 13px 16px 8px;
   display: flex;
   align-items: flex-start;
@@ -806,6 +808,7 @@ body.er-cb-assets .cb-row input[type="checkbox"]:indeterminate::after {
   overflow: auto;
   background: rgba(15, 14, 11, 0.72);
   position: relative;
+  z-index: 1;
 }
 
 table.weapon-table {
