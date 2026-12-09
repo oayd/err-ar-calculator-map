@@ -1,6 +1,9 @@
-# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.2 (ERR v2.3.10.1)
+# Elden Ring Weapon Calculator, Map & Moveset Analyzer — v2.3.3 (ERR v2.3.10.1)
 
 A standalone Windows companion app for **ELDEN RING Reforged (ERR v2.3.10.1)** styled in native **Elden Ring UI**, combining a full Equipment screen, exact Armory weapon & AR calculator, 3D Hitboxes & Dead-Angle Moveset Analyzer, interactive live World Map, and an always-on-top in-game HUD overlay.
+
+## What's New in v2.3.3
+- **Map & PiP Follow Auto-Recenter**: When **Follow** mode is active, the map now automatically recenters on your character whenever you switch tabs, exit PiP mode, resize the window, or move between monitors.
 
 ## What's New in v2.3.2
 - **Armory UI Layering Fix**: Fixed the **Extra Columns** dropdown menu appearing behind the Armory weapon table header/rows due to stacked backdrop-filter contexts.

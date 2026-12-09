@@ -657,7 +657,7 @@
     domColsSpec: [],
     erUiIcons: null,
     modSource: null,
-    appVersion: "2.3.2",
+    appVersion: "2.3.3",
     updateState: null,
     _updateToastShownVer: "",
     promptMode: "auto",
@@ -3043,7 +3043,7 @@
     const applyAppUpdateState = (st) => {
       if (!st || typeof st !== "object") return;
       state.updateState = st;
-      const curVer = String(st.currentVersion || state.appVersion || "2.3.2");
+      const curVer = String(st.currentVersion || state.appVersion || "2.3.3");
       state.appVersion = curVer;
       if ($("sysAppVerLbl")) $("sysAppVerLbl").textContent = `v${curVer}`;
       if ($("sysDiagAppVer")) $("sysDiagAppVer").textContent = `v${curVer}`;
@@ -5300,6 +5300,29 @@
     return baseIconPx;
   }
 
+  let _followLayerLoading = null;
+  function syncFollowPanToLayout() {
+    if (!mapState.followPlayer) return;
+    const lp = getActiveLivePlayerPos();
+    if (!lp) return;
+    if (mapState.layer !== lp.layer) {
+      mapState.layer = lp.layer;
+      syncMapLayerButtons();
+      if (_followLayerLoading !== lp.layer) {
+        _followLayerLoading = lp.layer;
+        ensureMapImage(lp.layer).then(() => {
+          _followLayerLoading = null;
+          renderMapCanvas();
+        });
+      }
+    }
+    const { w, h } = getMapLayout();
+    if (w <= 0 || h <= 0) return;
+    const scale = Math.min(w, h) * 0.96 * mapState.zoom;
+    mapState.panX = (0.5 - lp.u) * scale;
+    mapState.panY = (0.5 - lp.v) * scale;
+  }
+
   function renderMapCanvas() {
     if (!isMapVisible()) return;
     const canvas = $("mapCanvas");
@@ -5315,6 +5338,7 @@
     }
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    syncFollowPanToLayout();
     const { w, h, scale, ox, oy } = getMapLayout();
 
     ctx.fillStyle = "#0d1115";
@@ -7196,10 +7220,13 @@
       if (mg) { mg.classList.add("hidden"); mg.innerHTML = ""; }
       notifyStreamMode();
       setTimeout(() => {
-        if (isMapVisible()) renderMapCanvas();
-        else if (state.activeView === "pip") renderPipViewerWorkspace();
+        if (isMapVisible()) {
+          renderMapCanvas();
+          requestAnimationFrame(() => { if (isMapVisible()) renderMapCanvas(); });
+        } else if (state.activeView === "pip") renderPipViewerWorkspace();
         else renderVirtualViewport(true);
       }, 60);
+      requestAnimationFrame(() => { if (isMapVisible()) renderMapCanvas(); });
     }
   }
 
@@ -8967,6 +8994,7 @@
     } else if (isMap) {
       await ensureMapLoaded();
       renderMapCanvas();
+      requestAnimationFrame(() => { if (isMapVisible()) renderMapCanvas(); });
     } else if (isPip) {
       await ensureMapLoaded();
       renderPipViewerWorkspace();
@@ -9315,6 +9343,11 @@
     });
     if (typeof ResizeObserver === "function" && $("pipBar")) {
       new ResizeObserver(() => syncPipBarHeightVar()).observe($("pipBar"));
+    }
+    if (typeof ResizeObserver === "function" && $("mapCanvas")?.parentElement) {
+      new ResizeObserver(() => {
+        if (isMapVisible()) renderMapCanvas();
+      }).observe($("mapCanvas").parentElement);
     }
     let activeResizeEdge = null;
     let resizeRafPending = false;
