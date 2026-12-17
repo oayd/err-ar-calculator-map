@@ -4129,8 +4129,9 @@
     $("tabSweepBtn")?.addEventListener("click", () => switchMainView("sweeps"));
     $("tabMapBtn").addEventListener("click", () => switchMainView("map"));
     $("tabPipBtn")?.addEventListener("click", () => switchMainView("pip"));
+    $("tabAppearBtn")?.addEventListener("click", () => switchMainView("appearance"));
     $("tabSysBtn")?.addEventListener("click", () => switchMainView("system"));
-    const VIEW_ORDER = ["equip", "calc", "sweeps", "map", "pip", "system"];
+    const VIEW_ORDER = ["equip", "calc", "sweeps", "map", "pip", "appearance", "system"];
     if ($("erKeyQ")) {
       $("erKeyQ").addEventListener("click", () => {
         const idx = Math.max(0, VIEW_ORDER.indexOf(state.activeView));
@@ -7834,6 +7835,7 @@
     setSrc("erNavIcSweep", "ic_attack");
     setSrc("erNavIcMap", a.ic_map ? "ic_map" : "ic_grace");
     setSrc("erNavIcPip", "ic_stat_mini");
+    setSrc("erNavIcAppear", "ic_chara");
     setSrc("erNavIcSys", "ic_option");
     setSrc("pvCtrlIc", "ic_option");
     setSrc("sysSecIc", "ic_option");
@@ -8929,11 +8931,12 @@
   }
 
   async function switchMainView(view) {
-    state.activeView = ["equip", "sweeps", "map", "pip", "system"].includes(view) ? view : "calc";
+    state.activeView = ["equip", "sweeps", "map", "pip", "appearance", "system"].includes(view) ? view : "calc";
     const isEquip = state.activeView === "equip";
     const isSweeps = state.activeView === "sweeps";
     const isMap = state.activeView === "map";
     const isPip = state.activeView === "pip";
+    const isAppear = state.activeView === "appearance";
     const isSys = state.activeView === "system";
     const isCalc = state.activeView === "calc";
     if (!isSweeps && typeof stopSweepPlayback === "function") stopSweepPlayback();
@@ -8946,6 +8949,7 @@
     if ($("tabSweepBtn")) $("tabSweepBtn").classList.toggle("active", isSweeps);
     $("tabMapBtn").classList.toggle("active", isMap);
     if ($("tabPipBtn")) $("tabPipBtn").classList.toggle("active", isPip);
+    if ($("tabAppearBtn")) $("tabAppearBtn").classList.toggle("active", isAppear);
     if ($("tabSysBtn")) $("tabSysBtn").classList.toggle("active", isSys);
     document.querySelectorAll(".main-tab").forEach((btn) => {
       const cur = btn.querySelector(".er-nav-cur");
@@ -8956,12 +8960,12 @@
     const med = $("erHdrMedallion");
     if (med) {
       const mapMed = a.ic_map ? "ic_map" : "ic_grace";
-      const medKey = isEquip ? "ic_equip" : (isSweeps ? "ic_attack" : (isMap ? mapMed : (isSys ? "ic_option" : (isPip ? "ic_stat_mini" : "ic_weapon"))));
+      const medKey = isEquip ? "ic_equip" : (isSweeps ? "ic_attack" : (isMap ? mapMed : (isAppear ? "ic_chara" : (isSys ? "ic_option" : (isPip ? "ic_stat_mini" : "ic_weapon")))));
       if (a[medKey]) med.src = a[medKey];
     }
     const titleEl = document.querySelector(".app-title");
     if (titleEl) {
-      const titles = { equip: "Equipment", calc: "Armory", sweeps: "Hitboxes", map: "Map", pip: "PiP Viewer", system: "System" };
+      const titles = { equip: "Equipment", calc: "Armory", sweeps: "Hitboxes", map: "Map", pip: "PiP Viewer", appearance: "Appearance", system: "System" };
       titleEl.textContent = titles[state.activeView] || "Equipment";
     }
     const helpEl = $("erFooterHelp");
@@ -8972,6 +8976,7 @@
         sweeps: "Inspect real 3D Havok hitboxes, chained combos, Ashes of War & ERR TAE timings \u2014 see dead-angles & hear real ER audio.",
         map: "Scroll to zoom, drag to pan, and filter 15 marker categories across The Lands Between, Underground, and Shadow Realm.",
         pip: "Preview and customize the always-on-top Elden Ring Minimap, Enemy Lock-On HUD, and Stats + Buff Timers overlay.",
+        appearance: "Browse 153 Elden Ring & Shadow of the Erdtree NPC presets, edit sliders, apply instantly in-game or to your save file, and export slider cards.",
         system: "Configure custom regulation.bin, Live RAM reader, global hotkeys, map labels, and HUD options.",
       };
       helpEl.textContent = helps[state.activeView] || "";
@@ -8982,6 +8987,7 @@
     if ($("sweepWorkspace")) $("sweepWorkspace").classList.toggle("hidden", !isSweeps);
     $("mapWorkspace").classList.toggle("hidden", !isMap);
     if ($("pipViewerWorkspace")) $("pipViewerWorkspace").classList.toggle("hidden", !isPip);
+    if ($("appearanceWorkspace")) $("appearanceWorkspace").classList.toggle("hidden", !isAppear);
     if ($("systemWorkspace")) $("systemWorkspace").classList.toggle("hidden", !isSys);
     $("drawerToggleBtn").style.display = isCalc ? "inline-flex" : "none";
     updateContextualFooterPrompts();
@@ -8998,6 +9004,8 @@
     } else if (isPip) {
       await ensureMapLoaded();
       renderPipViewerWorkspace();
+    } else if (isAppear) {
+      if (window.__initAppearanceStudio) await window.__initAppearanceStudio();
     } else if (isSys) {
       if (window.__switchSysSubTab) window.__switchSysSubTab(state.sysSubTab || "mod");
       if (window.__syncModSourceUi) window.__syncModSourceUi(true);

@@ -24,12 +24,13 @@ import er_3d_model_extractor
 import er_sfx_extractor
 import er_ui_asset_extractor
 import er_vfx_extractor
+import face_studio
 import game_map_extractor
 import memory_reader
 import regulation_extractor
 import save_reader
 
-APP_VERSION = "2.3.3"
+APP_VERSION = "2.4.0"
 GITHUB_REPO = "oayd/err-ar-calculator-map"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -218,6 +219,26 @@ def settings_file_path() -> str:
     return os.path.join(app_base_dir(), "err_ar_settings.json")
 
 
+def appearance_library_path() -> str:
+    return os.path.join(app_base_dir(), "err_appearance_library.json")
+
+
+def resource_npc_presets_path() -> Optional[str]:
+    for base in _bundled_search_order():
+        candidate = os.path.join(base, "err_npc_presets.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def resource_npc_portraits_path() -> Optional[str]:
+    for base in _bundled_search_order():
+        candidate = os.path.join(base, "err_npc_portraits.json.gz")
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
 def map_data_path() -> Optional[str]:
     for base in _bundled_search_order():
         candidate = os.path.join(base, "err_map_data.json.gz")
@@ -343,14 +364,20 @@ def build_inlined_html() -> str:
     if os.path.isfile(sweeps3d_p):
         with open(sweeps3d_p, "r", encoding="utf-8") as fh:
             sweeps3d_js = fh.read().replace("</script", "<\\/script")
+    appear_p = os.path.join(ui_dir, "appearance.js")
+    appear_js = ""
+    if os.path.isfile(appear_p):
+        with open(appear_p, "r", encoding="utf-8") as fh:
+            appear_js = fh.read().replace("</script", "<\\/script")
     with open(os.path.join(ui_dir, "app.js"), "r", encoding="utf-8") as fh:
         js = fh.read().replace("</script", "<\\/script")
 
     html = html.replace("<!-- INJECT_CSS -->", f"<style>\n{css}\n</style>", 1)
     s3d_tag = f"<script>\n{sweeps3d_js}\n</script>\n" if sweeps3d_js else ""
+    ap_tag = f"<script>\n{appear_js}\n</script>\n" if appear_js else ""
     html = html.replace(
         "<!-- INJECT_JS -->",
-        f"<script>window.__ER_MENU_ASSETS = window.__ER_MENU_ASSETS || {{}};</script>\n{s3d_tag}<script>\n{js}\n</script>",
+        f"<script>window.__ER_MENU_ASSETS = window.__ER_MENU_ASSETS || {{}};</script>\n{s3d_tag}{ap_tag}<script>\n{js}\n</script>",
         1,
     )
     return html
@@ -2457,6 +2484,293 @@ class CalculatorApi:
                 return True
             except Exception:
                 return False
+
+    # -------------------------------------------------------------------
+    # Character Appearance & Slider Studio API
+    # -------------------------------------------------------------------
+
+    def get_npc_presets(self) -> Dict[str, Any]:
+        if getattr(self, "_npc_presets_cache", None) is not None:
+            return self._npc_presets_cache
+        p = resource_npc_presets_path()
+        if not p or not os.path.isfile(p):
+            return {"ok": False, "presets": [], "error": "NPC preset archive not found."}
+        try:
+            with gzip.open(p, "rt", encoding="utf-8") as gz:
+                data = json.load(gz)
+            res = {"ok": True, "presets": data.get("presets", []), "count": len(data.get("presets", []))}
+            self._npc_presets_cache = res
+            return res
+        except Exception as exc:
+            return {"ok": False, "presets": [], "error": str(exc)}
+
+    def get_npc_portraits(self) -> Dict[str, Any]:
+        if getattr(self, "_npc_portraits_cache", None) is not None:
+            return self._npc_portraits_cache
+        p = resource_npc_portraits_path()
+        if not p or not os.path.isfile(p):
+            return {"ok": True, "portraits": {}}
+        try:
+            with gzip.open(p, "rt", encoding="utf-8") as gz:
+                data = json.load(gz)
+            res = {"ok": True, "portraits": data if isinstance(data, dict) else {}}
+            self._npc_portraits_cache = res
+            return res
+        except Exception as exc:
+            return {"ok": False, "portraits": {}, "error": str(exc)}
+
+    def get_appearance_library(self) -> Dict[str, Any]:
+        p = appearance_library_path()
+        if not os.path.isfile(p):
+            return {"ok": True, "presets": []}
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            presets = data if isinstance(data, list) else data.get("presets", [])
+            return {"ok": True, "presets": presets}
+        except Exception as exc:
+            return {"ok": False, "presets": [], "error": str(exc)}
+
+    def save_appearance_preset(self, preset: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            lib = self.get_appearance_library().get("presets", [])
+            pid = str(preset.get("id") or f"usr_{int(time.time() * 1000)}")
+            name = str(preset.get("name") or (preset.get("sliders") or {}).get("base", {}).get("name") or "Saved Look").strip() or "Saved Look"
+            sliders = face_studio.parse_elden_bling_json(preset.get("sliders") or {})
+            sliders["base"]["name"] = name
+            entry = {
+                "id": pid,
+                "name": name,
+                "bodyType": sliders["base"].get("body_type", "A"),
+                "age": sliders["base"].get("age", "Young"),
+                "savedAt": time.strftime("%Y-%m-%d %H:%M"),
+                "sliders": sliders,
+            }
+            updated = False
+            for idx, item in enumerate(lib):
+                if item.get("id") == pid:
+                    lib[idx] = entry
+                    updated = True
+                    break
+            if not updated:
+                lib.insert(0, entry)
+            p = appearance_library_path()
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "presets": lib}, fh, indent=2)
+            os.replace(tmp, p)
+            return {"ok": True, "preset": entry, "presets": lib}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def delete_appearance_preset(self, preset_id: str) -> Dict[str, Any]:
+        try:
+            lib = [x for x in self.get_appearance_library().get("presets", []) if x.get("id") != preset_id]
+            p = appearance_library_path()
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "presets": lib}, fh, indent=2)
+            os.replace(tmp, p)
+            return {"ok": True, "presets": lib}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def read_save_appearances(self, save_path: Optional[str] = None) -> Dict[str, Any]:
+        path = str(save_path or "").strip() or getattr(self, "_save_path", None) or save_reader.find_default_save()
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "error": "No save file selected yet. Choose your save file first."}
+        try:
+            res = face_studio.read_save_appearances(path)
+            res["ok"] = True
+            return res
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def apply_appearance_to_save(
+        self,
+        save_path: Optional[str],
+        target_kind: str,
+        target_index: int,
+        sliders: Dict[str, Any],
+        online_safe: bool = True,
+        partial_groups: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        path = str(save_path or "").strip() or getattr(self, "_save_path", None) or save_reader.find_default_save()
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "error": "No save file selected. Please choose your save file first."}
+        try:
+            return face_studio.write_save_appearance(
+                save_path=path,
+                target_kind=str(target_kind),
+                target_index=int(target_index),
+                sliders=sliders,
+                online_safe=bool(online_safe),
+                partial_groups=partial_groups if partial_groups else None,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def read_live_appearances(self) -> Dict[str, Any]:
+        try:
+            if memory_reader._is_eac_running():
+                return {"ok": False, "eacActive": True, "error": "Anti-Cheat is active. Launch offline or use Save File mode."}
+            live = self._mem.read_live_appearances()
+            if not live:
+                return {"ok": False, "eacActive": False, "error": "Load into a character in-game (offline) to read your live appearance."}
+            active_sliders = face_studio.face_bytes_to_sliders(live["activeFaceBytes"], name=live["characterName"])
+            favs = []
+            for idx, fb in enumerate(live.get("favoriteFaceBytes") or []):
+                ent: Dict[str, Any] = {"slot": idx, "label": f"Favorite {idx + 1}", "occupied": fb is not None}
+                if fb is not None:
+                    ent["sliders"] = face_studio.face_bytes_to_sliders(fb, name=f"Favorite {idx + 1}")
+                favs.append(ent)
+            return {
+                "ok": True,
+                "characterName": live["characterName"],
+                "activeSliders": active_sliders,
+                "favoritesAvailable": bool(live.get("favoritesAvailable")),
+                "favorites": favs,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def apply_appearance_live(
+        self,
+        target_kind: str,
+        target_index: int,
+        sliders: Dict[str, Any],
+        online_safe: bool = True,
+        partial_groups: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        try:
+            if memory_reader._is_eac_running():
+                return {"ok": False, "error": "Anti-Cheat is active. Switch to Save File mode or launch offline to apply live."}
+            live = self._mem.read_live_appearances()
+            base_bytes = None
+            work_sliders = sliders
+            if live:
+                if target_kind == "favorite":
+                    fav_list = live.get("favoriteFaceBytes") or []
+                    if 0 <= int(target_index) < len(fav_list):
+                        base_bytes = fav_list[int(target_index)]
+                else:
+                    base_bytes = live.get("activeFaceBytes")
+                if partial_groups and base_bytes:
+                    cur_sl = face_studio.face_bytes_to_sliders(base_bytes, name=live.get("characterName", "Character"))
+                    work_sliders = face_studio.merge_slider_sections(cur_sl, sliders, partial_groups)
+
+            face_bytes, notes = face_studio.sliders_to_face_bytes(
+                work_sliders,
+                base_face_bytes=base_bytes,
+                online_safe=bool(online_safe),
+            )
+            res = self._mem.write_live_face_data(face_bytes, target_kind=str(target_kind), target_index=int(target_index))
+            res["notes"] = notes
+            return res
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def import_slider_code(self, code: str) -> Dict[str, Any]:
+        try:
+            sliders = face_studio.decode_share_code(code)
+            return {"ok": True, "sliders": sliders}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def import_slider_file(self) -> Dict[str, Any]:
+        if not self._window or self._self_test_mode:
+            return {"cancelled": True}
+        chosen = self._window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("Slider Files (*.json)", "All Files (*.*)"),
+        )
+        if not chosen:
+            return {"cancelled": True}
+        path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            sliders = face_studio.parse_elden_bling_json(raw)
+            return {"ok": True, "sliders": sliders, "path": path}
+        except Exception as exc:
+            return {"ok": False, "error": f"Could not read slider file: {exc}"}
+
+    def export_slider_code(self, sliders: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            code = face_studio.encode_offline_share_code(sliders)
+            self.copy_text(code)
+            return {"ok": True, "code": code}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def export_slider_json_file(self, sliders: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._window or self._self_test_mode:
+            return {"cancelled": True}
+        nm = re.sub(r"[^A-Za-z0-9_-]+", "_", str((sliders.get("base") or {}).get("name") or "appearance")).strip("_") or "appearance"
+        chosen = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            save_filename=f"{nm}_sliders.json",
+            file_types=("Slider Files (*.json)",),
+        )
+        if not chosen:
+            return {"cancelled": True}
+        path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+        try:
+            payload = face_studio.export_elden_bling_json(sliders)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+            return {"ok": True, "path": path}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def browse_appearance_portrait(self) -> Dict[str, Any]:
+        if not self._window or self._self_test_mode:
+            return {"cancelled": True}
+        chosen = self._window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("Images (*.png;*.jpg;*.jpeg;*.webp)",),
+        )
+        if not chosen:
+            return {"cancelled": True}
+        path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            ext = os.path.splitext(path)[1].lower().lstrip(".")
+            mime = "image/jpeg" if ext in ("jpg", "jpeg") else ("image/webp" if ext == "webp" else "image/png")
+            return {"ok": True, "dataUrl": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def export_slider_card_png(
+        self,
+        sliders: Dict[str, Any],
+        portrait_b64: Optional[str] = None,
+        creator: str = "",
+        save_file: bool = True,
+    ) -> Dict[str, Any]:
+        try:
+            png_bytes = face_studio.render_slider_card_png(sliders, portrait_b64=portrait_b64, creator=creator)
+            if not save_file:
+                return {"ok": True, "dataUrl": "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")}
+            if not self._window or self._self_test_mode:
+                return {"cancelled": True}
+            nm = re.sub(r"[^A-Za-z0-9_-]+", "_", str((sliders.get("base") or {}).get("name") or "appearance")).strip("_") or "appearance"
+            chosen = self._window.create_file_dialog(
+                webview.FileDialog.SAVE,
+                save_filename=f"{nm}_slider_card.png",
+                file_types=("PNG Image (*.png)",),
+            )
+            if not chosen:
+                return {"cancelled": True}
+            path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+            with open(path, "wb") as fh:
+                fh.write(png_bytes)
+            return {"ok": True, "path": path}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def get_update_status(self) -> Dict[str, Any]:
         with self._update_lock:

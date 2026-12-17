@@ -11,3 +11,7 @@ err_ar_settings.json
 map_cache/tiles/
 .vscode/
 .DS_Store
+
+err_appearance_library.json
+_orig_face_backup.bin
+npc_portraits_hq/

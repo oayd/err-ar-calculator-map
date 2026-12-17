@@ -1367,6 +1367,192 @@ class EldenRingMemoryReader:
         res["slotAr"] = self.read_live_slot_ar()
         return res
 
+    # -----------------------------------------------------------------------
+    # Live Character Appearance (Read-Only + On-Demand Safe Offline Apply)
+    # -----------------------------------------------------------------------
+
+    _FACE_MAGIC = b"FACE\x04\x00\x00\x00\x20\x01\x00\x00"
+    _FAV_HDR_SIG = b"\xce\xfa\x00\x00\xd0\x11\x00\x00"
+    _FACE_SIZE = 0x120
+    _FAV_STRIDE = 0x130
+
+    def _locate_live_active_face_addr(self) -> Optional[int]:
+        if not self._gdm_addr or _is_eac_running():
+            return None
+        gdm = self._ru64(self._gdm_addr)
+        if gdm < 0x10000:
+            return None
+        pgd = self._ru64(gdm + 0x8)
+        if pgd < 0x10000:
+            return None
+        chunk = self._read_bytes(pgd + 0x6E0, 0x1A0)
+        if not chunk:
+            return None
+        idx = chunk.find(self._FACE_MAGIC)
+        if idx < 0:
+            return None
+        return pgd + 0x6E0 + idx
+
+    def _locate_live_favorites_base_addr(self) -> Optional[int]:
+        if not self._gdm_addr or _is_eac_running():
+            return None
+        gdm = self._ru64(self._gdm_addr)
+        if gdm < 0x10000:
+            return None
+        # Primary pointer: GameDataMan + 0x60 -> FacePresetList (+0x24 = Fav[0], stride 0x130)
+        fp_list = self._ru64(gdm + 0x60)
+        if 0x10000 <= fp_list <= 0x7FFFFFFFFFFF:
+            probe = self._read_bytes(fp_list, 0x24 + 15 * self._FAV_STRIDE)
+            if probe and len(probe) >= 0x24 + self._FACE_SIZE:
+                # Confirm at least one slot has FACE magic or header matches known FacePresetList size
+                if any(
+                    probe[0x24 + i * self._FAV_STRIDE : 0x24 + i * self._FAV_STRIDE + 4] == b"FACE"
+                    for i in range(15)
+                ):
+                    return fp_list + 0x24
+                # Even if all 15 slots are empty, verify the FacePresetList pointer is valid
+                if struct.unpack_from("<I", probe, 0x10)[0] in (0x11D0, 15) or probe[0x24:0x28] == b"\x00\x00\x00\x00":
+                    return fp_list + 0x24
+        # Fallback: scan GameDataMan sub-pointers for 0x130-stride FACE entries
+        ptrs = self._read_bytes(gdm, 0x200)
+        if not ptrs:
+            return None
+        seen: Set[int] = set()
+        for off in range(0x18, len(ptrs) - 8, 8):
+            p = struct.unpack_from("<Q", ptrs, off)[0]
+            if p < 0x10000 or p > 0x7FFFFFFFFFFF or p in seen:
+                continue
+            seen.add(p)
+            buf = self._read_bytes(p, 0x400)
+            if not buf:
+                continue
+            hit = buf.find(self._FACE_MAGIC)
+            if hit >= 0 and buf.find(self._FACE_MAGIC, hit + 4) == hit + self._FAV_STRIDE:
+                return p + hit
+        return None
+
+    def read_live_appearances(self) -> Optional[Dict[str, Any]]:
+        """Read the active character's face data (and Favorites if available) from the running game."""
+        if not self.ensure_attached() or _is_eac_running():
+            return None
+        active_addr = self._locate_live_active_face_addr()
+        if not active_addr:
+            return None
+        active_bytes = self._read_bytes(active_addr, self._FACE_SIZE)
+        if not active_bytes or active_bytes[:4] != b"FACE":
+            return None
+
+        char_name = "Active Character"
+        gdm = self._ru64(self._gdm_addr)
+        pgd = self._ru64(gdm + 0x8) if gdm >= 0x10000 else 0
+        if pgd >= 0x10000:
+            nb = self._read_bytes(pgd + 0x9C, 34)
+            if nb:
+                nm = nb.decode("utf-16-le", errors="replace").split("\x00")[0].strip()
+                if nm:
+                    char_name = nm
+
+        favs: List[Optional[bytes]] = [None] * 15
+        fav_base = self._locate_live_favorites_base_addr()
+        if fav_base:
+            raw_favs = self._read_bytes(fav_base, 15 * self._FAV_STRIDE)
+            if raw_favs and len(raw_favs) >= 15 * self._FAV_STRIDE:
+                for i in range(15):
+                    blk = raw_favs[i * self._FAV_STRIDE : i * self._FAV_STRIDE + self._FACE_SIZE]
+                    if blk[:4] == b"FACE":
+                        favs[i] = blk
+
+        return {
+            "characterName": char_name,
+            "activeFaceBytes": active_bytes,
+            "favoritesAvailable": fav_base is not None,
+            "favoriteFaceBytes": favs,
+        }
+
+    def write_live_face_data(
+        self,
+        face_bytes: bytes,
+        target_kind: str = "character",
+        target_index: int = 0,
+    ) -> Dict[str, Any]:
+        """On-demand offline write of a 288-byte FaceData block to the running game.
+
+        Never keeps a write handle open; opens a temporary write handle only for this call,
+        verifies Anti-Cheat is inactive, writes, verifies read-back, and closes immediately.
+        """
+        if _is_eac_running():
+            return {
+                "ok": False,
+                "error": "Anti-Cheat is active. Launch the game offline or use Save File mode instead.",
+            }
+        if not self.ensure_attached():
+            return {
+                "ok": False,
+                "error": "Elden Ring is not running. Launch the game offline or use Save File mode.",
+            }
+        if not face_bytes or len(face_bytes) != self._FACE_SIZE or face_bytes[:12] != self._FACE_MAGIC:
+            return {"ok": False, "error": "Appearance data failed safety validation."}
+
+        if target_kind == "favorite":
+            if not (0 <= target_index < 15):
+                return {"ok": False, "error": "Favorite slot must be between 1 and 15."}
+            fav_base = self._locate_live_favorites_base_addr()
+            if not fav_base:
+                return {
+                    "ok": False,
+                    "error": "Could not locate the in-game Favorites slots right now. Try applying to your Save File instead.",
+                }
+            target_addr = fav_base + target_index * self._FAV_STRIDE
+            target_label = f"Favorite Slot {target_index + 1}"
+        else:
+            target_addr = self._locate_live_active_face_addr()
+            if not target_addr:
+                return {
+                    "ok": False,
+                    "error": "Load into a character or open the Clouded Mirror first, then try again.",
+                }
+            cur_hdr = self._read_bytes(target_addr, 12)
+            if cur_hdr != self._FACE_MAGIC:
+                return {"ok": False, "error": "Character appearance block was not ready — aborted safely."}
+            target_label = "Active Character"
+
+        # Open a temporary on-demand write handle ONLY for this single write
+        _PROCESS_VM_WRITE = 0x0020
+        _PROCESS_VM_OPERATION = 0x0008
+        wh = _kernel32.OpenProcess(
+            _PROCESS_VM_WRITE | _PROCESS_VM_OPERATION | _PROCESS_VM_READ,
+            False,
+            int(self._pid),
+        )
+        if not wh:
+            return {
+                "ok": False,
+                "error": "Could not apply to the running game (permission denied). Try running as administrator or use Save File mode.",
+            }
+        try:
+            written = ctypes.c_size_t(0)
+            buf = ctypes.create_string_buffer(face_bytes, self._FACE_SIZE)
+            ok = _kernel32.WriteProcessMemory(
+                wh,
+                ctypes.c_void_p(target_addr),
+                buf,
+                self._FACE_SIZE,
+                ctypes.byref(written),
+            )
+            if not ok or written.value != self._FACE_SIZE:
+                return {"ok": False, "error": "Could not finish applying appearance to the running game."}
+            verify = self._read_bytes(target_addr, self._FACE_SIZE)
+            if verify != face_bytes:
+                return {"ok": False, "error": "Appearance write verification did not match."}
+        finally:
+            _kernel32.CloseHandle(wh)
+
+        return {
+            "ok": True,
+            "targetLabel": target_label,
+        }
+
+
 
 def _get_process_image_path(pid: int) -> Optional[str]:
     h = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))

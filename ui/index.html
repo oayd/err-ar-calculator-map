@@ -46,6 +46,11 @@
           <span>PiP Viewer</span>
           <img class="er-nav-cur hidden" alt="" />
         </button>
+        <button id="tabAppearBtn" class="main-tab" data-view="appearance" type="button">
+          <img id="erNavIcAppear" class="er-nav-ic" alt="" />
+          <span>Appearance</span>
+          <img class="er-nav-cur hidden" alt="" />
+        </button>
         <button id="tabSysBtn" class="main-tab" data-view="system" type="button">
           <img id="erNavIcSys" class="er-nav-ic" alt="" />
           <span>System</span>
@@ -1461,6 +1466,170 @@
   <div class="pip-resize-edge pip-edge-ne" data-edge="ne" title="Drag corner to resize"></div>
   <div class="pip-resize-edge pip-edge-sw" data-edge="sw" title="Drag corner to resize"></div>
   <div id="pipResizeGrip" class="pip-resize-edge pip-edge-se pip-resize-grip" data-edge="se" title="Drag corner to resize"></div>
+
+  <!-- Character Appearance & Slider Studio Workspace -->
+  <main id="appearanceWorkspace" class="ap-workspace hidden">
+    <!-- Left Column: NPC Presets, My Library & Import -->
+    <section class="ap-col ap-col-left">
+      <div class="ap-sec-title">Preset Library</div>
+      <div class="ap-src-tabs">
+        <button type="button" class="ap-src-tab active" data-src="npcs">NPCs</button>
+        <button type="button" class="ap-src-tab" data-src="library">My Library</button>
+        <button type="button" class="ap-src-tab" data-src="game">My Game</button>
+      </div>
+
+      <div class="ap-quick-row">
+        <button id="apReadLiveBtn" type="button" class="ap-btn-sm" title="Load your current character from the running offline game">Read From Game</button>
+        <button id="apReadSaveBtn" type="button" class="ap-btn-sm" title="Load characters and favorites from your save file">Read From Save</button>
+      </div>
+
+      <div class="ap-import-box">
+        <input id="apCodeInput" type="text" class="ap-input" placeholder="Paste EldenBlingSliders code or link..." autocomplete="off" />
+        <button id="apImportCodeBtn" type="button" class="ap-btn-sm">Load</button>
+        <button id="apImportFileBtn" type="button" class="ap-btn-sm" title="Import a slider file from your PC">File</button>
+      </div>
+
+      <div class="ap-filter-row">
+        <input id="apSearchInput" type="text" class="ap-input" placeholder="Search NPCs or saved looks..." autocomplete="off" />
+      </div>
+      <div id="apNpcCatRow" class="ap-filter-row">
+        <select id="apNpcCatSel" class="er-sel" style="width:100%;">
+          <option value="ALL">All Categories (153 Presets)</option>
+          <option value="Main &amp; Quest NPCs">Main &amp; Quest NPCs</option>
+          <option value="Shadow of the Erdtree">Shadow of the Erdtree</option>
+          <option value="Invaders &amp; Summons">Invaders &amp; Summons</option>
+          <option value="Starting Templates">Starting Templates</option>
+        </select>
+      </div>
+
+      <div id="apPresetList" class="ap-preset-list"></div>
+    </section>
+
+    <div class="er-vdiv" aria-hidden="true"></div>
+
+    <!-- Center Column: Interactive Slider Editor -->
+    <section class="ap-col ap-col-center">
+      <div class="ap-editor-hdr">
+        <input id="apNameInput" type="text" class="ap-name-input" placeholder="Appearance Name" maxlength="40" />
+        <select id="apBodyTypeSel" class="er-sel ap-hdr-sel" title="Body Type">
+          <option value="A">Body Type A</option>
+          <option value="B">Body Type B</option>
+        </select>
+        <select id="apAgeSel" class="er-sel ap-hdr-sel" title="Age">
+          <option value="Young">Young</option>
+          <option value="Mature">Mature</option>
+          <option value="Aged">Aged</option>
+        </select>
+        <button id="apSaveLibBtn" type="button" class="ap-btn-sm ap-btn-gold">Save to Library</button>
+      </div>
+
+      <div id="apCatBar" class="ap-cat-bar"></div>
+      <div id="apSliderHost" class="ap-slider-host"></div>
+    </section>
+
+    <div class="er-vdiv" aria-hidden="true"></div>
+
+    <!-- Right Column: Portrait Preview, Apply to Game / Save & Share Card -->
+    <section class="ap-col ap-col-right">
+      <div class="ap-sec-title">Preview &amp; Apply</div>
+
+      <!-- Selected Character Portrait + Live Mirror Preview Toggle -->
+      <div class="ap-card ap-preview-card">
+        <div class="ap-preview-top">
+          <div class="ap-preview-frame">
+            <img id="apPreviewImg" class="ap-preview-img hidden" alt="Selected character portrait" />
+            <div id="apPreviewPlaceholder" class="ap-preview-ph">
+              <div class="ap-ph-swatches">
+                <span id="apSwSkin" class="ap-sw" title="Skin Color"></span>
+                <span id="apSwHair" class="ap-sw" title="Hair Color"></span>
+                <span id="apSwEye" class="ap-sw" title="Eye Color"></span>
+              </div>
+              <span class="ap-ph-txt">No Portrait</span>
+            </div>
+          </div>
+          <div class="ap-preview-info">
+            <div id="apPreviewName" class="ap-preview-name">Select a Look</div>
+            <div id="apPreviewSub" class="ap-preview-sub">Pick an NPC or saved look on the left.</div>
+            <div class="ap-preview-swatches">
+              <span class="ap-sw-lbl">Skin <i id="apDotSkin" class="ap-dot"></i></span>
+              <span class="ap-sw-lbl">Hair <i id="apDotHair" class="ap-dot"></i></span>
+              <span class="ap-sw-lbl">Eyes <i id="apDotEye" class="ap-dot"></i></span>
+            </div>
+          </div>
+        </div>
+        <div class="ap-live-prev-bar">
+          <label class="cb-row ap-live-prev-lbl" title="While offline at the Clouded Mirror, clicking any preset immediately previews it on your character in-game">
+            <input type="checkbox" id="apLivePreviewCb" />
+            <span>Live Mirror Preview (Offline)</span>
+          </label>
+          <button id="apRestoreOrigBtn" type="button" class="ap-btn-sm ap-btn-gold hidden">Restore Original Look</button>
+        </div>
+        <div id="apLivePreviewHint" class="ap-hint hidden" style="margin-top:5px;"></div>
+      </div>
+
+      <div class="ap-card">
+        <div class="ap-card-hdr">
+          <span>1. Parts to Apply</span>
+          <span class="ap-mini-links">
+            <button id="apPartsAllBtn" type="button" class="link-act">All</button>
+            <button id="apPartsFaceBtn" type="button" class="link-act">Face</button>
+            <button id="apPartsHairBtn" type="button" class="link-act">Hair</button>
+            <button id="apPartsBodyBtn" type="button" class="link-act">Body</button>
+          </span>
+        </div>
+        <div class="ap-parts-grid">
+          <label class="cb-row"><input type="checkbox" id="apPartFace" checked /><span>Face Shape</span></label>
+          <label class="cb-row"><input type="checkbox" id="apPartHair" checked /><span>Hair &amp; Beard</span></label>
+          <label class="cb-row"><input type="checkbox" id="apPartEyes" checked /><span>Eyes</span></label>
+          <label class="cb-row"><input type="checkbox" id="apPartCosmetics" checked /><span>Skin &amp; Makeup</span></label>
+          <label class="cb-row"><input type="checkbox" id="apPartBody" checked /><span>Body</span></label>
+          <label class="cb-row"><input type="checkbox" id="apPartColors" checked /><span>Skin Tone</span></label>
+        </div>
+      </div>
+
+      <div class="ap-card">
+        <div class="ap-card-hdr"><span>2. Online Safety</span></div>
+        <label class="cb-row ap-safe-row">
+          <input type="checkbox" id="apOnlineSafeCb" checked />
+          <span>Safe for Online Play</span>
+        </label>
+        <div class="ap-hint">Keeps every style within normal in-game options so your saved character is safe to play online.</div>
+        <div id="apSafetyNotice" class="ap-safety-notice hidden"></div>
+      </div>
+
+      <div class="ap-card">
+        <div class="ap-card-hdr"><span>3. Where to Apply</span></div>
+        <div class="ap-mode-row">
+          <button type="button" class="ap-mode-btn active" data-mode="live">In-Game Now (Offline)</button>
+          <button type="button" class="ap-mode-btn" data-mode="save">Save File</button>
+        </div>
+        <select id="apTargetSel" class="er-sel" style="width:100%;margin-top:8px;"></select>
+        <div id="apApplyHint" class="ap-hint" style="margin-top:6px;"></div>
+        <button id="apApplyBtn" type="button" class="ap-apply-btn">Apply Appearance</button>
+        <div id="apApplyStatus" class="ap-status hidden"></div>
+      </div>
+
+      <div class="ap-card">
+        <div class="ap-card-hdr"><span>4. Share &amp; Export</span></div>
+        <div class="ap-share-row">
+          <button id="apCopyCodeBtn" type="button" class="ap-btn-sm">Copy Share Code</button>
+          <button id="apExportJsonBtn" type="button" class="ap-btn-sm">Export Slider File</button>
+        </div>
+        <div class="ap-card-sub">Slider Sheet Image (PNG)</div>
+        <div class="ap-portrait-row">
+          <img id="apPortraitThumb" class="ap-portrait-thumb hidden" alt="Character screenshot preview" />
+          <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
+            <input id="apCreatorInput" type="text" class="ap-input" placeholder="Creator name (optional)" maxlength="32" />
+            <div style="display:flex;gap:6px;">
+              <button id="apAttachImgBtn" type="button" class="ap-btn-sm" style="flex:1;">Attach Screenshot</button>
+              <button id="apClearImgBtn" type="button" class="ap-btn-sm hidden">Clear</button>
+            </div>
+          </div>
+        </div>
+        <button id="apExportCardBtn" type="button" class="ap-btn-sm ap-btn-gold" style="width:100%;margin-top:8px;">Save Slider Card (PNG)</button>
+      </div>
+    </section>
+  </main>
 
   <!-- Elden Ring Key Prompt & Contextual Footer -->
   <footer id="erFooter" class="er-footer">
