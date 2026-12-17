@@ -609,7 +609,11 @@ def export_elden_bling_json(sliders: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def parse_elden_bling_json(raw_obj: Any) -> Dict[str, Any]:
-    """Normalize an imported EldenBlingSliders JSON object (or our own preset JSON)."""
+    """Normalize an imported EldenBlingSliders JSON object (or our own preset JSON).
+
+    Handles stringified numbers ("230"), "Match Hair" nulls on eyebrows/beard/body hair,
+    and "Match Right Eye" nulls on left_eye.
+    """
     if isinstance(raw_obj, str):
         raw_obj = json.loads(raw_obj)
     if not isinstance(raw_obj, dict):
@@ -621,11 +625,41 @@ def parse_elden_bling_json(raw_obj: Any) -> Dict[str, Any]:
         raw_obj = raw_obj["data"]
 
     base = default_slider_dict(str((raw_obj.get("base") or {}).get("name") or raw_obj.get("name") or "Imported Preset"))
+    str_keys = {"name", "body_type", "age", "voice", "flip", "muscle"}
+
     for sec, val in raw_obj.items():
         if sec in base and isinstance(val, dict):
             for k, v in val.items():
-                if v is not None:
-                    base[sec][k] = v
+                if v is None or v == "":
+                    continue
+                if k in str_keys:
+                    base[sec][k] = str(v).strip()
+                else:
+                    base[sec][k] = _clamp_u8(v, base[sec].get(k, 128))
+
+    # EldenBlingSliders convention: null in left_eye -> Match Right Eye
+    raw_le = raw_obj.get("left_eye") if isinstance(raw_obj.get("left_eye"), dict) else {}
+    for k in list(base["left_eye"].keys()):
+        if raw_le.get(k) is None and k in base["right_eye"]:
+            base["left_eye"][k] = base["right_eye"][k]
+
+    # EldenBlingSliders convention: null color/luster/roots/white in eyebrows, facial_hair, body_hair -> Match Hair
+    hair = base["hair"]
+    raw_eb = raw_obj.get("eyebrows") if isinstance(raw_obj.get("eyebrows"), dict) else {}
+    for eb_k, h_k in [("brow_r", "hair_r"), ("brow_g", "hair_g"), ("brow_b", "hair_b"), ("luster", "luster"), ("roots", "roots"), ("white", "white")]:
+        if raw_eb.get(eb_k) is None:
+            base["eyebrows"][eb_k] = hair[h_k]
+
+    raw_fh = raw_obj.get("facial_hair") if isinstance(raw_obj.get("facial_hair"), dict) else {}
+    for fh_k, h_k in [("beard_r", "hair_r"), ("beard_g", "hair_g"), ("beard_b", "hair_b"), ("luster", "luster"), ("roots", "roots"), ("white", "white")]:
+        if raw_fh.get(fh_k) is None:
+            base["facial_hair"][fh_k] = hair[h_k]
+
+    raw_bd = raw_obj.get("body") if isinstance(raw_obj.get("body"), dict) else {}
+    for bd_k, h_k in [("body_hair_r", "hair_r"), ("body_hair_g", "hair_g"), ("body_hair_b", "hair_b")]:
+        if raw_bd.get(bd_k) is None:
+            base["body"][bd_k] = hair[h_k]
+
     if "_rawFaceB64" in raw_obj:
         base["_rawFaceB64"] = raw_obj["_rawFaceB64"]
     return base
